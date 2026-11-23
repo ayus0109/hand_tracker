@@ -47,6 +47,8 @@ const STATE = {
   // Living Doodles & Presenter tools
   aliveDoodles: [],
   laserPoints: [],
+  pinchToDraw: false,
+  mousePoint: null,
 
   // History Stack
   undoStack: [],
@@ -196,6 +198,20 @@ function playSound(type = 'click') {
       gain.gain.exponentialRampToValueAtTime(0.001, now + 0.1);
       osc.start(now);
       osc.stop(now + 0.1);
+    } else if (type === 'magic') {
+      // Arpeggiated sparkle chime
+      [523.25, 659.25, 783.99, 1046.50, 1318.51].forEach((freq, idx) => {
+        const subOsc = audioCtx.createOscillator();
+        const subGain = audioCtx.createGain();
+        subOsc.type = 'sine';
+        subOsc.connect(subGain);
+        subGain.connect(audioCtx.destination);
+        subOsc.frequency.setValueAtTime(freq, now + idx * 0.045);
+        subGain.gain.setValueAtTime(0.09, now + idx * 0.045);
+        subGain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.045 + 0.32);
+        subOsc.start(now + idx * 0.045);
+        subOsc.stop(now + idx * 0.045 + 0.32);
+      });
     }
   } catch (err) {
     // Gracefully handle browser autoplay policies
@@ -286,16 +302,11 @@ function updateAndRenderParticles() {
 }
 
 // =========================================================
-// Laser Wand Fading Trails Engine
+// Presenter Tools (Laser Wand, Laser Pointer & Spotlight)
 // =========================================================
-function updateAndRenderWandTrails() {
-  if (wandTrails.length === 0 && !STATE.isDrawingShape) return;
+function renderWandTrails(ctx) {
+  if (wandTrails.length === 0) return;
   const now = performance.now();
-
-  // Clear preview canvas, but remember if shape ghost preview is drawing
-  if (!STATE.isDrawingShape) {
-    previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-  }
 
   for (let i = wandTrails.length - 1; i >= 0; i--) {
     const trail = wandTrails[i];
@@ -310,23 +321,112 @@ function updateAndRenderWandTrails() {
 
     if (trail.points.length < 2) continue;
 
-    previewCtx.save();
-    previewCtx.globalAlpha = alpha;
-    previewCtx.strokeStyle = trail.color;
-    previewCtx.shadowColor = trail.color;
-    previewCtx.shadowBlur = 18;
-    previewCtx.lineWidth = trail.size * (1.0 + (1.0 - alpha) * 0.5);
-    previewCtx.lineCap = 'round';
-    previewCtx.lineJoin = 'round';
+    ctx.save();
+    ctx.globalAlpha = alpha;
+    ctx.strokeStyle = trail.color;
+    ctx.shadowColor = trail.color;
+    ctx.shadowBlur = 18;
+    ctx.lineWidth = trail.size * (1.0 + (1.0 - alpha) * 0.5);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
 
-    previewCtx.beginPath();
-    previewCtx.moveTo(trail.points[0].x, trail.points[0].y);
+    ctx.beginPath();
+    ctx.moveTo(trail.points[0].x, trail.points[0].y);
     for (let j = 1; j < trail.points.length; j++) {
-      previewCtx.lineTo(trail.points[j].x, trail.points[j].y);
+      ctx.lineTo(trail.points[j].x, trail.points[j].y);
     }
-    previewCtx.stroke();
-    previewCtx.restore();
+    ctx.stroke();
+    ctx.restore();
   }
+}
+
+function renderLaser(ctx) {
+  const now = performance.now();
+  STATE.laserPoints = STATE.laserPoints.filter((pt) => now - pt.time <= CONFIG.wandFadeDurationMs);
+  if (STATE.laserPoints.length < 2) return;
+
+  ctx.save();
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  for (let i = 1; i < STATE.laserPoints.length; i++) {
+    const p1 = STATE.laserPoints[i - 1];
+    const p2 = STATE.laserPoints[i];
+    const age = now - p2.time;
+    const progress = Math.max(0, 1.0 - age / CONFIG.wandFadeDurationMs);
+
+    ctx.strokeStyle = `rgba(255, 30, 86, ${progress * 0.9})`;
+    ctx.shadowColor = '#FF1E56';
+    ctx.shadowBlur = 16;
+    ctx.lineWidth = Math.max(2, STATE.size * 1.4 * progress);
+
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+
+    // Hot glowing core
+    ctx.strokeStyle = `rgba(255, 230, 240, ${progress})`;
+    ctx.lineWidth = Math.max(1, STATE.size * 0.5 * progress);
+    ctx.beginPath();
+    ctx.moveTo(p1.x, p1.y);
+    ctx.lineTo(p2.x, p2.y);
+    ctx.stroke();
+  }
+
+  // Laser tip point
+  const tip = STATE.laserPoints[STATE.laserPoints.length - 1];
+  ctx.fillStyle = '#FF1E56';
+  ctx.shadowColor = '#FF1E56';
+  ctx.shadowBlur = 18;
+  ctx.beginPath();
+  ctx.arc(tip.x, tip.y, 8, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.fillStyle = '#FFFFFF';
+  ctx.beginPath();
+  ctx.arc(tip.x, tip.y, 4, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.restore();
+}
+
+function renderSpotlight(ctx) {
+  if (STATE.tool !== 'spotlight') return;
+  const pt = STATE.smoothIndexTip || STATE.mousePoint;
+  if (!pt) return;
+
+  const w = previewCanvas.width;
+  const h = previewCanvas.height;
+  const radius = 135;
+
+  ctx.save();
+
+  // Dark overlay mask
+  ctx.fillStyle = 'rgba(3, 7, 18, 0.78)';
+  ctx.fillRect(0, 0, w, h);
+
+  // Cut out spotlight circle with soft feathered edge
+  ctx.globalCompositeOperation = 'destination-out';
+  const grad = ctx.createRadialGradient(pt.x, pt.y, radius * 0.65, pt.x, pt.y, radius);
+  grad.addColorStop(0, 'rgba(0, 0, 0, 1)');
+  grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = grad;
+  ctx.beginPath();
+  ctx.arc(pt.x, pt.y, radius, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Golden accent ring around spotlight
+  ctx.globalCompositeOperation = 'source-over';
+  ctx.strokeStyle = 'rgba(255, 215, 0, 0.85)';
+  ctx.lineWidth = 2.5;
+  ctx.shadowColor = '#FFD700';
+  ctx.shadowBlur = 14;
+  ctx.beginPath();
+  ctx.arc(pt.x, pt.y, radius - 2, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.restore();
 }
 
 // =========================================================
@@ -489,6 +589,9 @@ function redo() {
 function clearCanvas() {
   pushUndoState();
   drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
+  STATE.aliveDoodles = [];
+  STATE.laserPoints = [];
+  wandTrails.length = 0;
   spawnClearBurst();
   playSound('clear');
   showToast('Canvas Cleared (Undo with Ctrl+Z)', '🧹');
@@ -525,13 +628,18 @@ function drawSmoothStrokeSegment(points, color, size, isHighlighter, isNeon) {
   const p2 = points[points.length - 1];
 
   drawCtx.beginPath();
-  drawCtx.moveTo(p1.x, p1.y);
-
-  // Midpoint quadratic Bézier smoothing
-  const midX = (p1.x + p2.x) / 2;
-  const midY = (p1.y + p2.y) / 2;
-  drawCtx.quadraticCurveTo(p1.x, p1.y, midX, midY);
-  drawCtx.lineTo(p2.x, p2.y);
+  if (points.length === 2) {
+    drawCtx.moveTo(p1.x, p1.y);
+    drawCtx.lineTo(p2.x, p2.y);
+  } else {
+    const p0 = points[points.length - 3];
+    const midPrevX = (p0.x + p1.x) / 2;
+    const midPrevY = (p0.y + p1.y) / 2;
+    const midCurrX = (p1.x + p2.x) / 2;
+    const midCurrY = (p1.y + p2.y) / 2;
+    drawCtx.moveTo(midPrevX, midPrevY);
+    drawCtx.quadraticCurveTo(p1.x, p1.y, midCurrX, midCurrY);
+  }
   drawCtx.stroke();
 
   // If neon, overlay color wash
@@ -625,12 +733,11 @@ function finishStroke() {
   if (STATE.isDrawingShape && STATE.shapeStartPoint && STATE.prevPoint) {
     pushUndoState();
     renderShape(drawCtx, STATE.shapeStartPoint, STATE.prevPoint, STATE.tool, STATE.color, STATE.size, false);
-    previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-    STATE.isDrawingShape = false;
-    STATE.shapeStartPoint = null;
     playSound('click');
   }
 
+  STATE.isDrawingShape = false;
+  STATE.shapeStartPoint = null;
   STATE.prevPoint = null;
   STATE.currentStrokePoints = [];
   STATE.strokeInProgress = false;
@@ -780,6 +887,34 @@ function animateLastDrawing() {
   showToast(`Doodle brought to life! (${STATE.aliveDoodles.length} active ✨)`, '🐟');
 }
 
+function freezeLivingDoodles() {
+  if (STATE.aliveDoodles.length === 0) {
+    showToast('No active living doodles to freeze', '⚠️');
+    return;
+  }
+  pushUndoState();
+  STATE.aliveDoodles.forEach((doodle) => {
+    drawCtx.save();
+    drawCtx.translate(doodle.x, doodle.y);
+    if (doodle.vx < 0) drawCtx.scale(-1, 1);
+    const wobbleAngle = 0.10 * Math.sin(doodle.phase);
+    drawCtx.rotate(wobbleAngle);
+    drawCtx.drawImage(doodle.sprite, -doodle.w / 2, -doodle.h / 2);
+    drawCtx.restore();
+  });
+  const count = STATE.aliveDoodles.length;
+  STATE.aliveDoodles = [];
+  playSound('click');
+  showToast(`Froze ${count} doodle(s) back into static ink! ❄️`, '❄️');
+}
+
+function togglePinchDraw() {
+  STATE.pinchToDraw = !STATE.pinchToDraw;
+  playSound('click');
+  showToast(`Pinch-to-Draw: ${STATE.pinchToDraw ? 'ON' : 'OFF'}`, '🤏');
+  updateHud();
+}
+
 
 // =========================================================
 // Adaptive Landmark Smoothing (EMA)
@@ -919,10 +1054,11 @@ function triggerButtonAction(btn) {
 // =========================================================
 // Interactive Controls & Toolbar Handlers
 // =========================================================
-// Tool Switching
-document.querySelectorAll('.tool-btn').forEach((btn) => {
+// Tool Switching (only for buttons with data-tool)
+document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    document.querySelectorAll('.tool-btn').forEach((b) => b.classList.remove('active'));
+    if (!btn.dataset.tool) return;
+    document.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     STATE.tool = btn.dataset.tool;
     finishStroke();
@@ -944,6 +1080,7 @@ document.querySelectorAll('.color-swatch').forEach((btn) => {
 
 // HTML5 Custom Color Picker
 customColorInput.addEventListener('input', (e) => {
+  document.querySelectorAll('.color-swatch').forEach((b) => b.classList.remove('active'));
   setColor(e.target.value, 'Custom Color');
 });
 
@@ -1083,7 +1220,8 @@ document.getElementById('btnPipToggle').addEventListener('click', () => {
 });
 
 function updateHud() {
-  hudTool.textContent = `${STATE.tool.toUpperCase()} (${STATE.size}px)`;
+  const pinchStr = STATE.pinchToDraw ? ' | PINCH-DRAW' : '';
+  hudTool.textContent = `${STATE.tool.toUpperCase()} (${STATE.size}px)${pinchStr}`;
   hudGestureMode.textContent = STATE.currentGesture;
 
   const gestureColors = {
@@ -1132,6 +1270,18 @@ function getExportCanvas() {
 
   // Draw digital ink
   ctx.drawImage(drawingCanvas, 0, 0);
+
+  // Preserve active living doodles in exported image
+  STATE.aliveDoodles.forEach((doodle) => {
+    ctx.save();
+    ctx.translate(doodle.x, doodle.y);
+    if (doodle.vx < 0) ctx.scale(-1, 1);
+    const wobbleAngle = 0.10 * Math.sin(doodle.phase);
+    ctx.rotate(wobbleAngle);
+    ctx.drawImage(doodle.sprite, -doodle.w / 2, -doodle.h / 2);
+    ctx.restore();
+  });
+
   return exportCanvas;
 }
 
@@ -1219,28 +1369,43 @@ function drawSkeleton(ctx, landmarks, w, h) {
 }
 
 // =========================================================
-// Animation Loop (Particles & Laser Wand)
+// Composite Animation Loop (Particles, Wand, Laser, Spotlight, Doodles)
 // =========================================================
 function mainVfxLoop() {
   updateAndRenderParticles();
-  updateAndRenderWandTrails();
-  updateAndRenderAliveDoodles();
+
+  // Fresh clear of dynamic preview canvas each frame
+  previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+
+  // 1. Ghost shape drag preview (if drawing shape)
+  if (STATE.isDrawingShape && STATE.shapeStartPoint && STATE.prevPoint) {
+    renderShape(previewCtx, STATE.shapeStartPoint, STATE.prevPoint, STATE.tool, STATE.color, STATE.size, true);
+  }
+
+  // 2. Laser Wand decaying trails
+  renderWandTrails(previewCtx);
+
+  // 3. Laser Pointer dynamic fading trail
+  renderLaser(previewCtx);
+
+  // 4. Spotlight aperture overlay
+  renderSpotlight(previewCtx);
+
+  // 5. Living Doodles animation & bubbles
+  renderAliveDoodles(previewCtx);
+
   requestAnimationFrame(mainVfxLoop);
 }
 requestAnimationFrame(mainVfxLoop);
 
-function updateAndRenderAliveDoodles() {
+function renderAliveDoodles(ctx) {
   if (STATE.aliveDoodles.length === 0) return;
   const w = drawingCanvas.width;
   const h = drawingCanvas.height;
 
-  if (!STATE.isDrawingShape && wandTrails.length === 0) {
-    previewCtx.clearRect(0, 0, w, h);
-  }
-
   STATE.aliveDoodles.forEach((doodle) => {
     doodle.update(w, h, STATE.smoothIndexTip, STATE.currentGesture);
-    doodle.draw(previewCtx);
+    doodle.draw(ctx);
   });
 }
 
@@ -1340,7 +1505,27 @@ function onHandResults(results) {
     return;
   }
 
-  if (gesture === 'DRAW') {
+  // Laser Pointer Tool (Presenter Mode - tracks active laser trail)
+  if (STATE.tool === 'laser') {
+    if (gesture === 'DRAW' || gesture === 'SELECT' || (STATE.pinchToDraw && gesture === 'PINCH')) {
+      STATE.laserPoints.push({ x: smoothed.x, y: smoothed.y, time: performance.now() });
+      if (Math.random() < 0.35) {
+        spawnParticles(smoothed.x, smoothed.y, 1, '#FF1E56', 1.5);
+      }
+    }
+    STATE.prevPoint = smoothed;
+    return;
+  }
+
+  // Spotlight Mode Tool (Presenter Mode - spotlight follows cursor)
+  if (STATE.tool === 'spotlight') {
+    STATE.prevPoint = smoothed;
+    return;
+  }
+
+  const isDrawingActive = (gesture === 'DRAW' || (STATE.pinchToDraw && gesture === 'PINCH'));
+
+  if (isDrawingActive) {
     // Continuous Freehand Ink / Neon / Highlighter / Laser Wand
     if (['pen', 'neon', 'wand', 'highlighter'].includes(STATE.tool)) {
       if (!STATE.strokeInProgress) {
@@ -1387,8 +1572,6 @@ function onHandResults(results) {
         STATE.isDrawingShape = true;
       }
       STATE.prevPoint = smoothed;
-      previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-      renderShape(previewCtx, STATE.shapeStartPoint, smoothed, STATE.tool, STATE.color, STATE.size, true);
     }
   } else {
     finishStroke();
@@ -1424,11 +1607,19 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key.toLowerCase() === 'u') {
     document.getElementById('btnToggleAudio').click();
   } else if (e.key.toLowerCase() === 'f') {
-    document.getElementById('btnFullscreen').click();
+    freezeLivingDoodles();
+  } else if (e.key.toLowerCase() === 't') {
+    togglePinchDraw();
   } else if (e.key === '?') {
     btnOpenGuide.click();
   } else if (e.key.toLowerCase() === 'd') {
     document.getElementById('btnToolPen').click();
+  } else if (e.key.toLowerCase() === 'n') {
+    const btnNeon = document.getElementById('btnToolNeon');
+    if (btnNeon) btnNeon.click();
+  } else if (e.key.toLowerCase() === 'v') {
+    const btnWand = document.getElementById('btnToolWand');
+    if (btnWand) btnWand.click();
   } else if (e.key.toLowerCase() === 'w') {
     animateLastDrawing();
   } else if (e.key.toLowerCase() === 'k') {
@@ -1464,9 +1655,19 @@ window.addEventListener('mousedown', (e) => {
   if (e.clientY < 95 || e.target.closest('.toolbar-wrapper, .status-hud, .pip-container, .guide-modal')) return;
   isMouseDown = true;
   initAudio();
-  pushUndoState();
   const pt = { x: e.clientX, y: e.clientY };
+  STATE.mousePoint = pt;
   STATE.prevPoint = pt;
+
+  if (STATE.tool === 'laser') {
+    STATE.laserPoints.push({ x: pt.x, y: pt.y, time: performance.now() });
+    return;
+  }
+  if (STATE.tool === 'spotlight') {
+    return;
+  }
+
+  pushUndoState();
   STATE.currentStrokePoints = [pt];
 
   if (['line', 'rectangle', 'circle', 'arrow'].includes(STATE.tool)) {
@@ -1476,8 +1677,25 @@ window.addEventListener('mousedown', (e) => {
 });
 
 window.addEventListener('mousemove', (e) => {
-  if (!isMouseDown) return;
   const curr = { x: e.clientX, y: e.clientY };
+  STATE.mousePoint = curr;
+
+  if (STATE.tool === 'spotlight' && !STATE.cameraActive) {
+    STATE.smoothIndexTip = curr;
+  }
+
+  if (!isMouseDown) return;
+
+  if (STATE.tool === 'laser') {
+    STATE.laserPoints.push({ x: curr.x, y: curr.y, time: performance.now() });
+    if (Math.random() < 0.4) spawnParticles(curr.x, curr.y, 1, '#FF1E56', 1.5);
+    STATE.prevPoint = curr;
+    return;
+  }
+  if (STATE.tool === 'spotlight') {
+    STATE.prevPoint = curr;
+    return;
+  }
 
   if (STATE.tool === 'eraser') {
     eraseAt(curr, STATE.eraserRadius);
@@ -1503,8 +1721,6 @@ window.addEventListener('mousemove', (e) => {
     }
     STATE.prevPoint = curr;
   } else if (STATE.isDrawingShape) {
-    previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
-    renderShape(previewCtx, STATE.shapeStartPoint, curr, STATE.tool, STATE.color, STATE.size, true);
     STATE.prevPoint = curr;
   }
 });
