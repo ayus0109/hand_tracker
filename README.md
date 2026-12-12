@@ -120,7 +120,11 @@ AirScribe is also built as a modern, high-performance **Web Application** inside
 
 Use the Pen to draw a shape or write an English word. After a 1.4 second pause the board replaces the strokes with a clean shape or typed text in the same color. Press **Ctrl+Z** to restore the original strokes or **B** to toggle automatic correction. Neon and highlighter strokes stay freehand.
 
-Lines, triangles, rectangles, circles and ovals use local geometry. Other ink goes to [TrOCR](https://huggingface.co/Xenova/trocr-small-handwritten) on your device. First use loads about 68 MB of model files and 23 MB for the runtime. Loading retries once if it stalls.
+Auto-correction checks for lines, triangles, rectangles, diamonds, pentagons, hexagons, circles and ovals. A small local classifier handles isolated English letters and prints them in uppercase. Choose **AZ** to write one letter at a time, especially **I** and **O** which otherwise look like a line and a circle. Click **AZ** again to resume shapes and words. Use medium or fine strokes for polygons.
+
+Words use [TrOCR](https://huggingface.co/Xenova/trocr-small-handwritten) on your device. First use loads about 68 MB of model files and 23 MB for the runtime. Loading retries once if it stalls.
+
+To retrain the letter classifier, install NumPy, OpenCV and DuckDB and run `python train_letters.py /path/to/data-cache` from the project root. This writes both copies of `letter-weights.js`. The classifier uses 124,800 training samples from [EMNIST Letters](https://huggingface.co/datasets/tanganke/emnist_letters) plus 8,320 generated pen samples. The quantized network achieved 89.55% top-1 accuracy on the separate 20,800-image EMNIST test split. This measures the classifier on cropped scans before browser stroke adjustment and shape routing. Webcam performance may differ.
 
 Serve the app over HTTP or HTTPS. To host the reader on the same site, run `python prepare_handwriting.py` before publishing `web/`. The script verifies the files against pinned SHA-256 hashes and skips existing verified downloads. The Render blueprint uses this build command. For a manually configured Render static site, set the build command to `python3 prepare_handwriting.py` and the publish directory to `web`. Without the bundle the browser loads the runtime and model from external hosts.
 

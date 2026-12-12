@@ -190,10 +190,14 @@
     if (Math.min(width, height) < 12) return null;
     const diagonal = Math.hypot(width, height);
     const corners = simplifyHull(convexHull(points), diagonal * 0.055);
-    const polygon = corners.length === 3 ? 'Triangle'
-      : corners.length === 4 && hasRightAngles(corners) ? 'Rectangle' : null;
-    if (polygon && fitsPolygon(points, corners, diagonal * 0.07)) {
-      return { name: polygon, corners: corners.map(p => [p.x / (width - 1), p.y / (height - 1)]) };
+    const vertices = corners.map(p => [p.x / (width - 1), p.y / (height - 1)]);
+    const diamond = corners.length === 4 && vertices.every(([x,y]) =>
+      Math.min(Math.abs(x - .5), Math.abs(y - .5)) < .17);
+    const polygon = corners.length === 3 ? 'Triangle' : diamond ? 'Diamond'
+      : corners.length === 4 && hasRightAngles(corners) ? 'Rectangle'
+      : corners.length === 5 ? 'Pentagon' : corners.length === 6 ? 'Hexagon' : null;
+    if (polygon && fitsPolygon(points, corners, diagonal * (corners.length >= 5 ? .052 : .07))) {
+      return { name: polygon, corners: vertices };
     }
     if (fitsOval(points, width, height)) return { name: 'Circle or oval' };
     return null;
@@ -203,7 +207,64 @@
     return fitShape(ink)?.name || null;
   }
 
-  const recognition = { extractInk, detectShape, fitShape, handwritingImage };
+  let layers;
+  function readLetter({ mask, width, height }) {
+    if (!globalThis.letterWeights) return null;
+    if (!layers) layers = globalThis.letterWeights.map(([scale, encoded]) =>
+      Float32Array.from(atob(encoded), ch => (ch.charCodeAt(0) << 24 >> 24) * scale));
+
+    // Expand very thin pen strokes to approach the thickness of scanned ink.
+    const density = mask.reduce((total, value) => total + value, 0) / mask.length;
+    const radius = Math.round(Math.min(width, height) * Math.max(0, .36 - density) * .22);
+    if (radius > 0) {
+      for (let axis = 0; axis < 2; axis++) {
+        const rows = axis ? width : height;
+        const cols = axis ? height : width;
+        const expanded = new Uint8Array(rows * (cols + radius * 2));
+        for (let row = 0; row < rows; row++) {
+          let last = -Infinity;
+          for (let col = 0; col < cols + radius * 2; col++) {
+            if (col < cols && mask[axis ? col * width + row : row * width + col]) last = col;
+            if (col - last <= radius * 2) expanded[axis ? col * width + row : row * (cols + radius * 2) + col] = 1;
+          }
+        }
+        mask = expanded;
+        if (axis) height += radius * 2;
+        else width += radius * 2;
+      }
+    }
+
+    // Area-average the tight crop, matching the 16 x 16 training inputs.
+    const features = new Float32Array(256);
+    for (let y = 0; y < height; y++) {
+      const top = y * 16 / height, bottom = (y + 1) * 16 / height;
+      for (let x = 0; x < width; x++) {
+        if (!mask[y * width + x]) continue;
+        const left = x * 16 / width, right = (x + 1) * 16 / width;
+        for (let row = Math.floor(top); row < bottom; row++) {
+          const dy = Math.min(bottom, row + 1) - Math.max(top, row);
+          for (let col = Math.floor(left); col < right; col++) {
+            features[row * 16 + col] += dy * (Math.min(right, col + 1) - Math.max(left, col));
+          }
+        }
+      }
+    }
+    function dense(input, weights, bias) {
+      const out = bias.slice();
+      for (let i = 0; i < input.length; i++) {
+        if (input[i] <= 0) continue; // ReLU
+        for (let j = 0; j < out.length; j++) out[j] += input[i] * weights[i * out.length + j];
+      }
+      return out;
+    }
+    const hidden = dense(features, layers[0], layers[1]);
+    const scores = dense(hidden, layers[2], layers[3]);
+    const best = Math.max(...scores);
+    const probability = 1 / scores.reduce((sum, score) => sum + Math.exp(score - best), 0);
+    return { text: String.fromCharCode(65 + scores.indexOf(best)), probability };
+  }
+
+  const recognition = { extractInk, detectShape, fitShape, handwritingImage, readLetter };
   if (typeof module === 'object' && module.exports) module.exports = recognition;
   else window.InkRecognition = recognition;
 }());

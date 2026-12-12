@@ -744,9 +744,23 @@ function finishStroke() {
 }
 
 const fixButton = document.getElementById('btnRecognize');
+const lettersButton = document.getElementById('btnLetters');
+let lettersOnly = false;
+function setLettersOnly(enabled) {
+  lettersOnly = enabled;
+  lettersButton.setAttribute('aria-pressed', String(enabled));
+  lettersButton.classList.toggle('active', enabled);
+}
+lettersButton.addEventListener('click', () => {
+  resetRecognition();
+  if (!autoFix) fixButton.click();
+  setLettersOnly(!lettersOnly);
+  if (STATE.tool !== 'pen') document.getElementById('btnToolPen').click();
+});
 fixButton.addEventListener('click', () => {
   resetRecognition();
   autoFix = !autoFix;
+  if (!autoFix) setLettersOnly(false);
   fixButton.setAttribute('aria-pressed', String(autoFix));
   fixButton.classList.toggle('active', autoFix);
 });
@@ -795,7 +809,7 @@ function correctInk() {
   const top = Math.max(0, group.top);
   const width = Math.min(drawingCanvas.width, group.right) - left;
   const height = Math.min(drawingCanvas.height, group.bottom) - top;
-  if (Math.min(width, height) < 1 || Math.max(width, height) < 26) return;
+  if (Math.min(width, height) < 1 || Math.max(width, height) < 16) return;
 
   // Isolate just the newly drawn pixels. Older ink inside a loop must survive.
   const pixels = drawCtx.getImageData(left, top, width, height);
@@ -809,11 +823,17 @@ function correctInk() {
     }
   }
   const ink = InkRecognition.extractInk(pixels);
-  if (!ink || Math.max(ink.width, ink.height) < 26) return;
+  if (!ink || Math.max(ink.width, ink.height) < 16) return;
   const box = { ...group, x: left + ink.left, y: top + ink.top, w: ink.width, h: ink.height };
   const shape = InkRecognition.fitShape(ink);
-  if (shape) return replaceInk(box, shape);
-  if (location.protocol === 'file:' || ink.width < ink.height * 0.85) return;
+  if (!lettersOnly && shape) return replaceInk(box, shape);
+  if (lettersOnly && shape?.name === 'Circle or oval') return replaceInk(box, null, 'O');
+  if (lettersOnly && shape?.name === 'Line' && ink.height > 3 * ink.width) return replaceInk(box, null, 'I');
+  if (lettersOnly || ink.width <= ink.height * 1.35) {
+    const letter = InkRecognition.readLetter(ink);
+    if (letter && (lettersOnly || letter.probability >= .5)) return replaceInk(box, null, letter.text);
+  }
+  if (location.protocol === 'file:') return;
   const request = { ink, box };
   if (handwritingJob) pendingRead = request;
   else startHandwriting(request);
@@ -846,6 +866,16 @@ function replaceInk({ before, color, size, x, y, w, h }, shape, word) {
     drawCtx.lineTo(a, dy);
   } else if (shape.name === 'Rectangle') {
     drawCtx.rect(-a, -b, a * 2, b * 2);
+  } else if (['Diamond', 'Pentagon', 'Hexagon'].includes(shape.name)) {
+    const count = shape.corners.length;
+    const vertices = Array.from({ length: count }, (_, i) => {
+      const angle = 2 * Math.PI * i / count;
+      return [Math.sin(angle), -Math.cos(angle)];
+    });
+    const xmax = Math.max(...vertices.map(p => p[0]));
+    const ymax = Math.max(...vertices.map(p => p[1]));
+    for (const [u, v] of vertices) drawCtx.lineTo(a * u / xmax, b * (2 * (v + 1) / (1 + ymax) - 1));
+    drawCtx.closePath();
   } else {
     for (const [u, v] of shape.corners) drawCtx.lineTo((2*u-1)*a, (2*v-1)*b);
     drawCtx.closePath();
@@ -869,7 +899,7 @@ function handleHandwritingResult({ id, status, text, failed, stage }) {
     handwritingWorker = null;
     if (!job.obsolete && !job.backup && stage !== 'reading') return startHandwriting(job.request, true);
   }
-  if (!job.obsolete && !failed && text && /[a-z0-9]{2}/i.test(text) && text.length <= 48) {
+  if (!job.obsolete && !failed && text && /[a-z0-9]/i.test(text) && text.length <= 48) {
     replaceInk(job.request.box, null, text);
   }
   if (pendingRead) {

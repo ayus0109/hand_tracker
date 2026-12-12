@@ -1,5 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
+require('./web/letter-weights.js');
+const { readLetter } = require('./web/ink-recognition.js');
 const { extractInk, detectShape, fitShape, handwritingImage } = require('./web/ink-recognition.js');
 
 function drawFixture(paths, strokeRadius = 3) {
@@ -48,6 +50,34 @@ test('preserves placement and direction for in-place correction', () => {
   const loop = [[80,143],[112,129],[148,108],[157,84],[146,60],[116,45],
     [78,48],[42,78],[36,100],[49,131],[80,136],[114,130]];
   assert.equal(detectShape(extractInk(drawFixture([loop]))), 'Circle or oval');
+});
+
+test('recognizes isolated letters across fine, medium and bold pen widths', () => {
+  const cases = {
+    A: [[[40,140],[85,30],[130,140]],[[60,95],[110,95]]],
+    H: [[[40,30],[40,140]],[[125,30],[125,140]],[[40,85],[125,85]]],
+    L: [[[50,30],[50,142],[117,142]]],
+    T: [[[42,30],[145,30]],[[91,30],[91,140]]],
+    X: [[[40,30],[115,130]],[[115,30],[40,130]]],
+    M: [[[40,140],[40,30],[88,105],[140,30],[140,140]]],
+  };
+  for (const [letter, paths] of Object.entries(cases)) {
+    for (const radius of [2,4,7]) {
+      const ink = extractInk(drawFixture(paths, radius));
+      assert.equal(fitShape(ink), null);
+      const prediction = readLetter(ink);
+      assert.equal(prediction.text, letter);
+      assert.ok(prediction.probability >= .5);
+    }
+  }
+});
+
+test('distinguishes regular polygons from rounded loops', () => {
+  for (const [n, label] of [[4,'Diamond'],[5,'Pentagon'],[6,'Hexagon'],[64,'Circle or oval']]) {
+    const path = Array.from({length:n+1}, (_,i) =>
+      [110+72*Math.sin(i*2*Math.PI/n),90-72*Math.cos(i*2*Math.PI/n)]);
+    assert.equal(detectShape(extractInk(drawFixture([path], 4))), label);
+  }
 });
 
 test('leaves ambiguous ink and open outlines unclassified', () => {

@@ -141,6 +141,7 @@
       <div class="toolbar-divider"></div>
 
       <div class="toolbar-group" aria-label="Ink recognition" role="group">
+        <button class="tool-btn icon-only" id="btnLetters" type="button" aria-pressed="false" data-tooltip="Letters only (A–Z)" title="Letters only (A–Z)" aria-label="Letters only (A–Z)">AZ</button>
         <button class="tool-btn icon-only active" id="btnRecognize" type="button" aria-pressed="true" data-tooltip="Auto-correct pen strokes (B)" title="Auto-correct pen strokes (B)" aria-label="Auto-correct pen strokes (B)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 16l4-8 4 8m-6.5-3h5"/>
@@ -571,7 +572,8 @@
 
 
   <!-- App Script -->
-  <script src="ink-recognition.js?v=autofix1"></script>
-  <script src="app.js?v=autofix1"></script>
+  <script src="letter-weights.js?v=1"></script>
+  <script src="ink-recognition.js?v=autofix2"></script>
+  <script src="app.js?v=autofix2"></script>
 </body>
 </html>
