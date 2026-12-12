@@ -12,10 +12,10 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- MediaPipe & PDF Dependencies -->
-  <script src="hand-input.js?v=1"></script>
+  <script src="hand-input.js?v=2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
-  <link rel="stylesheet" href="style.css?v=tracking3" />
+  <link rel="stylesheet" href="style.css?v=tracking5" />
 </head>
 <body class="mode-camera">
 
@@ -199,14 +199,6 @@
           </svg>
         </button>
 
-        <button class="action-btn icon-only danger-hover" id="btnClear" data-tooltip="Clear Canvas (C)" title="Clear Canvas (C)">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-            <path d="M3 6h18"/>
-            <path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/>
-            <path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/>
-          </svg>
-        </button>
-
         <div class="toolbar-divider"></div>
 
         <!-- Grid Overlay Toggle -->
@@ -314,6 +306,12 @@
         </svg>
       </button>
     </div>
+    <button class="action-btn danger-hover" id="btnClear" title="Clear screen (C) · Undo with Ctrl+Z" aria-keyshortcuts="C">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M9 6V3h6v3M10 10v8m4-8v8"/>
+      </svg>
+      <span>Clear screen</span>
+    </button>
   </header>
 
   <!-- Main Viewport Canvas Workspace -->
@@ -574,6 +572,6 @@
   <script src="gesture-weights.js?v=1"></script>
   <script src="gesture-classifier.js?v=1"></script>
   <script src="ink-recognition.js?v=tracking3"></script>
-  <script src="app.js?v=tracking4"></script>
+  <script src="app.js?v=tracking5"></script>
 </body>
 </html>

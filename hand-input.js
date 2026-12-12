@@ -1,3 +1,20 @@
+// Both camera paths share one filter. Suppress small shifts independently on
+// each axis so a fast horizontal stroke doesn't amplify vertical tremor.
+function stabilizeTip(previous, point, width, height) {
+  if (!previous) return point;
+  const scale = Math.max(0.65, Math.hypot(width, height) / 1900);
+  function step(delta) {
+    const distance = Math.abs(delta) / scale;
+    if (distance <= 4) return 0;
+    const gain = Math.min(0.94, 0.18 + (distance - 4) * 0.023);
+    return (delta - Math.sign(delta) * 2 * scale) * gain;
+  }
+  const dx = step(point.x - previous.x);
+  const dy = step(point.y - previous.y);
+  if (!dx && !dy) return previous;
+  return { x: previous.x + dx, y: previous.y + dy };
+}
+
 // Match the last confirmed fingertip patch against fresh video. The template
 // stays fixed until the next detector result, so errors cannot accumulate.
 function trackPatch(source, next, tip, previous) {
@@ -16,7 +33,8 @@ function trackPatch(source, next, tip, previous) {
     }
   }
   if (high - low < 24) return null;
-  let best = 36 * 21, match = null;
+  // A weak match on plain background can move the pen by several centimetres.
+  let best = 36 * Math.min(18, (high - low) * 0.25), match = null;
   for (let dy = -9; dy <= 9; dy++) {
     for (let dx = -9; dx <= 9; dx++) {
       const u = cx + dx, v = cy + dy;
@@ -168,10 +186,15 @@ async function startHandInput(video, onResult, onError) {
         warmedUp = true;
         const tip = data.landmarks[0]?.[8];
         const source = submitted;
-        const previous = tip && source && latest !== source
+        const caughtUp = tip && source && latest !== source
           ? trackPatch(source, latest, tip, motion?.previous || tip) : tip;
-        motion = previous && source ? { source, tip, previous, time: performance.now() } : null;
-        onResult({ image: video, multiHandLandmarks: data.landmarks, trackedTip: previous });
+        // If a delayed frame can't be matched, retain a recent, nearby
+        // optical position for this update instead of snapping backwards.
+        const recent = motion?.previous;
+        const keepPosition = !caughtUp && tip && recent && performance.now() - motion.time < 140 &&
+          Math.hypot((tip.x - recent.x) * 192, (tip.y - recent.y) * 108) < 9;
+        motion = caughtUp && source ? { source, tip, previous: caughtUp, time: performance.now() } : null;
+        onResult({ image: video, multiHandLandmarks: data.landmarks, trackedTip: keepPosition ? recent : caughtUp });
       } finally {
         busy = false;
         sendLatest();

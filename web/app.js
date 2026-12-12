@@ -11,8 +11,6 @@
 const CONFIG = {
   dwellTimeMs: 400,
   pinchThresholdNorm: 0.052,
-  smoothAlphaDraw: 0.54,
-  smoothAlphaHover: 0.8,
   maxHistoryStates: 30,
   wandFadeDurationMs: 1200,
   particleMaxCount: 160,
@@ -240,26 +238,6 @@ function spawnParticles(x, y, count = 3, color = STATE.color, speed = 2.5) {
       alpha: 1.0,
       life: 0,
       maxLife: Math.floor(Math.random() * 20 + 15),
-    });
-  }
-}
-
-function spawnClearBurst() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  for (let i = 0; i < 75; i++) {
-    const angle = Math.random() * Math.PI * 2;
-    const speed = Math.random() * 12 + 4;
-    particles.push({
-      x: w / 2,
-      y: h / 2,
-      vx: Math.cos(angle) * speed,
-      vy: Math.sin(angle) * speed,
-      size: Math.random() * 5 + 2,
-      color: ['#00F0FF', '#FF3366', '#FFB800', '#A855F7', '#10B981'][Math.floor(Math.random() * 5)],
-      alpha: 1.0,
-      life: 0,
-      maxLife: Math.floor(Math.random() * 30 + 20),
     });
   }
 }
@@ -583,10 +561,14 @@ function redo() {
 function clearCanvas() {
   resetRecognition();
   pushUndoState();
+  isMouseDown = false;
+  resetStroke();
   drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
   STATE.laserPoints = [];
   wandTrails.length = 0;
-  spawnClearBurst();
+  particles.length = 0;
+  previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+  particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
   playSound('clear');
   showToast('Canvas Cleared (Undo with Ctrl+Z)', '🧹');
 }
@@ -737,6 +719,10 @@ function finishStroke() {
   if (autoFix && STATE.tool === 'pen' && STATE.currentStrokePoints.length > 1) {
     queueStroke(STATE.currentStrokePoints);
   }
+  resetStroke();
+}
+
+function resetStroke() {
   STATE.isDrawingShape = false;
   STATE.shapeStartPoint = null;
   STATE.prevPoint = null;
@@ -990,23 +976,8 @@ function togglePinchDraw() {
 // =========================================================
 // Adaptive Landmark Smoothing (EMA)
 // =========================================================
-function smoothPoint(rawPoint, isDrawing) {
-  if (!STATE.smoothIndexTip) {
-    STATE.smoothIndexTip = { ...rawPoint };
-    return rawPoint;
-  }
-
-  const dx = rawPoint.x - STATE.smoothIndexTip.x;
-  const dy = rawPoint.y - STATE.smoothIndexTip.y;
-  const dist = Math.hypot(dx, dy);
-
-  const baseAlpha = isDrawing ? CONFIG.smoothAlphaDraw : CONFIG.smoothAlphaHover;
-  const alpha = Math.min(1, baseAlpha + dist / 65);
-
-  const sx = alpha * rawPoint.x + (1.0 - alpha) * STATE.smoothIndexTip.x;
-  const sy = alpha * rawPoint.y + (1.0 - alpha) * STATE.smoothIndexTip.y;
-
-  STATE.smoothIndexTip = { x: sx, y: sy };
+function smoothPoint(rawPoint) {
+  STATE.smoothIndexTip = stabilizeTip(STATE.smoothIndexTip, rawPoint, innerWidth, innerHeight);
   return STATE.smoothIndexTip;
 }
 
@@ -1472,7 +1443,8 @@ function onHandResults(results) {
     // activate a button, erase ink, or change the gesture.
     if (isMouseDown || !['DRAW','SELECT','PINCH'].includes(STATE.currentGesture)) return;
     const tip = results.motionTip;
-    const point = smoothPoint({ x: (1 - tip.x) * innerWidth, y: tip.y * innerHeight }, STATE.strokeInProgress);
+    const point = smoothPoint({ x: (1 - tip.x) * innerWidth, y: tip.y * innerHeight });
+    if (point === STATE.prevPoint) return;
     moveCursor(point);
     if (point.y >= 95 && STATE.tool === 'pen' && STATE.strokeInProgress &&
         (STATE.currentGesture === 'DRAW' || (STATE.pinchToDraw && STATE.currentGesture === 'PINCH'))) {
@@ -1535,8 +1507,7 @@ function onHandResults(results) {
   STATE.currentGesture = gesture;
   updateHud();
 
-  const isDrawing = (gesture === 'DRAW');
-  const smoothed = smoothPoint(rawTip, isDrawing);
+  const smoothed = smoothPoint(rawTip);
 
   // Position Virtual Reticle
   moveCursor(smoothed);
@@ -1602,6 +1573,7 @@ function onHandResults(results) {
   if (isDrawingActive) {
     // Continuous Freehand Ink / Neon / Highlighter / Laser Wand
     if (['pen', 'neon', 'wand', 'highlighter'].includes(STATE.tool)) {
+      if (STATE.strokeInProgress && STATE.prevPoint === smoothed && STATE.tool !== 'wand') return;
       if (!STATE.strokeInProgress) {
         pushUndoState();
         STATE.strokeInProgress = true;
@@ -1668,7 +1640,7 @@ window.addEventListener('keydown', (e) => {
   } else if (e.ctrlKey && e.key.toLowerCase() === 'y') {
     e.preventDefault();
     redo();
-  } else if (e.key.toLowerCase() === 'c') {
+  } else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
     clearCanvas();
   } else if (e.key.toLowerCase() === 's') {
     exportImage('png');

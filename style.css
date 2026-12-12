@@ -162,7 +162,8 @@ body.mode-blueprint {
   transform: translateX(-50%);
   z-index: 100;
   display: flex;
-  flex-direction: column;
+  gap: 8px;
+  max-width: 98vw;
   align-items: center;
   transition: transform var(--spring-smooth);
 }
@@ -179,7 +180,7 @@ body.mode-blueprint {
   border-radius: var(--radius-lg);
   box-shadow: var(--shadow-glass);
   transition: all var(--spring-smooth);
-  max-width: 98vw;
+  min-width: 0;
   overflow-x: auto;
   scrollbar-width: thin;
 }
@@ -415,6 +416,23 @@ body.mode-blueprint {
 }
 
 /* Danger Button */
+#btnClear {
+  flex: none;
+  height: 42px;
+  padding: 0 12px;
+  background: #27171f;
+  border-color: #814052;
+  color: #ffbdca;
+  font-weight: 600;
+}
+body.mode-whiteboard #btnClear {
+  background: #fff1f2;
+  color: #9f1239;
+  border-color: #fda4af;
+}
+#btnClear:focus-visible {
+  outline: 2px solid currentColor;
+}
 .danger-hover:hover {
   background: rgba(239, 68, 68, 0.2) !important;
   border-color: rgba(239, 68, 68, 0.5) !important;

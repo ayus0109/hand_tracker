@@ -29,6 +29,25 @@ test('pose predictions use video aspect ratio and survive hand rotation', () => 
   }
 });
 
+test('stationary fingers stay put and cross-axis jitter stays out of fast strokes', () => {
+  const sandbox = {};
+  vm.runInNewContext(fs.readFileSync('web/hand-input.js', 'utf8'), sandbox);
+  const filter = (prev, x, y) => sandbox.stabilizeTip(prev, { x, y }, 1600, 1000);
+  const start = filter(null, 400, 300);
+  let p = start;
+  for (let i = 0; i < 30; i++) {
+    p = filter(p, 400 + 3 * Math.sin(i), 300 + 3 * Math.cos(i));
+    assert.equal(p, start);
+  }
+  for (let i = 1; i <= 10; i++) {
+    p = filter(p, 400 + 45 * i, 300 + 3 * Math.cos(i));
+    assert.equal(p.y, 300);
+    assert.ok(400 + 45 * i - p.x < 6);
+  }
+  for (let i = 1; i <= 30; i++) p = filter(p, 850, 300 + i);
+  assert.ok(p.y > 323, 'deliberate slow movements still register');
+});
+
 test('image tracking follows real patch movement and drops a missing tip', () => {
   const sandbox = {};
   vm.runInNewContext(fs.readFileSync('web/hand-input.js', 'utf8'), sandbox);
