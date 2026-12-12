@@ -605,7 +605,15 @@ body.mode-blueprint {
   pointer-events: auto;
 }
 
-#cameraCanvas {
+.mode-camera #webcamVideo {
+  display: block;
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: fill;
+  transform: scaleX(-1);
+  pointer-events: none;
   z-index: 1;
 }
 #gridCanvas {
@@ -629,8 +637,8 @@ body.mode-blueprint {
    ========================================================= */
 .virtual-cursor {
   position: absolute;
-  top: -100px;
-  left: -100px;
+  top: 0;
+  left: 0;
   z-index: 60;
   pointer-events: none;
   transform: translate(-50%, -50%);

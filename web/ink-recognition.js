@@ -173,6 +173,28 @@
     return nearOutline >= 0.85 * points.length && sectors.size >= 22;
   }
 
+  // Both a pentagram and an outlined star have five inward bends near the
+  // intersections of the hull's diagonals. A pentagon has no ink there.
+  function fitsStar(points, tips, diagonal) {
+    const center = {
+      x: tips.reduce((s, p) => s + p.x, 0) / 5,
+      y: tips.reduce((s, p) => s + p.y, 0) / 5,
+    };
+    const tolerance = diagonal * .075;
+    const edges = [];
+    let bends = 0;
+    for (let i = 0; i < 5; i++) {
+      const a = tips[i], b = tips[(i + 1) % 5];
+      const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
+      const inset = { x: (mid.x + center.x) / 2, y: (mid.y + center.y) / 2 };
+      if (points.some(p => squaredDistance(p, inset) < tolerance ** 2)) bends++;
+      edges.push([a, inset], [inset, b], [a, tips[(i + 2) % 5]]);
+    }
+    if (bends < 4) return false;
+    const matches = points.filter(p => edges.some(([a,b]) => segmentDistance(p,a,b) < tolerance));
+    return matches.length > points.length * .86;
+  }
+
   function fitShape(ink) {
     if (Math.max(ink.width, ink.height) < 26) return null;
     const { points, width, height } = sampleInk(ink);
@@ -190,6 +212,7 @@
     if (Math.min(width, height) < 12) return null;
     const diagonal = Math.hypot(width, height);
     const corners = simplifyHull(convexHull(points), diagonal * 0.055);
+    if (corners.length === 5 && fitsStar(points, corners, diagonal)) return { name: 'Star' };
     const vertices = corners.map(p => [p.x / (width - 1), p.y / (height - 1)]);
     const diamond = corners.length === 4 && vertices.every(([x,y]) =>
       Math.min(Math.abs(x - .5), Math.abs(y - .5)) < .17);

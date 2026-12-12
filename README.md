@@ -120,7 +120,7 @@ AirScribe is also built as a modern, high-performance **Web Application** inside
 
 Use the Pen to draw a shape or write an English word. After a 1.4 second pause the board replaces the strokes with a clean shape or typed text in the same color. Press **Ctrl+Z** to restore the original strokes or **B** to toggle automatic correction. Neon and highlighter strokes stay freehand.
 
-Auto-correction checks for lines, triangles, rectangles, diamonds, pentagons, hexagons, circles and ovals. A small local classifier handles isolated English letters and prints them in uppercase. Choose **AZ** to write one letter at a time, especially **I** and **O** which otherwise look like a line and a circle. Click **AZ** again to resume shapes and words. Use medium or fine strokes for polygons.
+Auto-correction checks for lines, triangles, rectangles, diamonds, pentagons, hexagons, five-point stars, circles and ovals. Draw a star as an outline or with five crossing lines. A small local classifier handles isolated English letters and draws them in uppercase at the selected pen width. Choose **AZ** to write one letter at a time, especially **I** and **O** which otherwise look like a line and a circle. Click **AZ** again to resume shapes and words. Use medium or fine strokes for polygons.
 
 Words use [TrOCR](https://huggingface.co/Xenova/trocr-small-handwritten) on your device. First use loads about 68 MB of model files and 23 MB for the runtime. Loading retries once if it stalls.
 

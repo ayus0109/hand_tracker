@@ -72,6 +72,18 @@ test('recognizes isolated letters across fine, medium and bold pen widths', () =
   }
 });
 
+test('detects outlined and crossed five-point stars with uneven tips', () => {
+  const outline = Array.from({length:10}, (_,i) => {
+    const r = i % 2 ? 30 : 75;
+    return [110+r*Math.sin(i*Math.PI/5), 90-r*Math.cos(i*Math.PI/5)];
+  });
+  outline[4][0] += 7;
+  const crossed = [0,4,8,2,6,0].map(i => outline[i]);
+  for (const path of [[...outline,outline[0]], crossed]) {
+    assert.equal(detectShape(extractInk(drawFixture([path],4))), 'Star');
+  }
+});
+
 test('distinguishes regular polygons from rounded loops', () => {
   for (const [n, label] of [[4,'Diamond'],[5,'Pentagon'],[6,'Hexagon'],[64,'Circle or oval']]) {
     const path = Array.from({length:n+1}, (_,i) =>

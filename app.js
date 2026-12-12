@@ -11,8 +11,8 @@
 const CONFIG = {
   dwellTimeMs: 520,
   pinchThresholdNorm: 0.052,
-  smoothAlphaDraw: 0.32,
-  smoothAlphaHover: 0.65,
+  smoothAlphaDraw: 0.54,
+  smoothAlphaHover: 0.8,
   maxHistoryStates: 30,
   wandFadeDurationMs: 1200,
   particleMaxCount: 160,
@@ -68,14 +68,12 @@ const particles = [];  // array of { x, y, vx, vy, size, color, alpha, life, max
 // DOM Element References
 // =========================================================
 const videoElement = document.getElementById('webcamVideo');
-const cameraCanvas = document.getElementById('cameraCanvas');
 const gridCanvas = document.getElementById('gridCanvas');
 const drawingCanvas = document.getElementById('drawingCanvas');
 const previewCanvas = document.getElementById('previewCanvas');
 const particleCanvas = document.getElementById('particleCanvas');
 const pipCanvas = document.getElementById('pipCanvas');
 
-const cameraCtx = cameraCanvas.getContext('2d');
 const gridCtx = gridCanvas.getContext('2d');
 const drawCtx = drawingCanvas.getContext('2d');
 const previewCtx = previewCanvas.getContext('2d');
@@ -510,7 +508,7 @@ function resizeCanvases() {
     tempCanvas.getContext('2d').drawImage(drawingCanvas, 0, 0);
   }
 
-  [cameraCanvas, gridCanvas, drawingCanvas, previewCanvas, particleCanvas].forEach((c) => {
+  [gridCanvas, drawingCanvas, previewCanvas, particleCanvas].forEach((c) => {
     c.width = w;
     c.height = h;
   });
@@ -839,6 +837,37 @@ function correctInk() {
   else startHandwriting(request);
 }
 
+// Centerline glyphs in a 70 × 100 box. Transform the path before stroking
+// so a large letter keeps exactly the same pen width as a small one.
+const letterPaths = {
+  A: 'M0 100L35 0 70 100M14 60H56',
+  B: 'M0 100V0H37C77 0 77 48 37 48H0M37 48C81 48 81 100 37 100H0',
+  C: 'M68 14C50 -12 2 -3 2 50S50 112 68 86',
+  D: 'M0 0V100H25C84 100 84 0 25 0Z',
+  E: 'M70 0H0V100H70M0 49H56',
+  F: 'M70 0H0V100M0 49H56',
+  G: 'M68 14C50 -12 2 -3 2 50S49 108 68 88V54H40',
+  H: 'M0 0V100M70 0V100M0 50H70',
+  I: 'M35 0V100M10 0H60M10 100H60',
+  J: 'M66 0V70C66 110 4 110 4 70',
+  K: 'M0 0V100M68 0L0 59M26 36L70 100',
+  L: 'M0 0V100H70',
+  M: 'M0 100V0L35 65 70 0V100',
+  N: 'M0 100V0L70 100V0',
+  O: 'M35 0C-10 0 -10 100 35 100S80 0 35 0Z',
+  P: 'M0 100V0H38C79 0 79 54 38 54H0',
+  Q: 'M35 0C-10 0 -10 97 35 97S80 0 35 0ZM43 73L70 100',
+  R: 'M0 100V0H38C79 0 79 54 38 54H0M35 54L70 100',
+  S: 'M66 13C48 -10 4 -1 4 23C4 55 66 42 66 76C66 103 22 109 2 86',
+  T: 'M0 0H70M35 0V100',
+  U: 'M0 0V67C0 111 70 111 70 67V0',
+  V: 'M0 0L35 100 70 0',
+  W: 'M0 0L16 100 35 37 54 100 70 0',
+  X: 'M0 0L70 100M70 0L0 100',
+  Y: 'M0 0L35 51 70 0M35 51V100',
+  Z: 'M0 0H70L0 100H70',
+};
+
 function replaceInk({ before, color, size, x, y, w, h }, shape, word) {
   pushUndoState();
   drawCtx.putImageData(before, 0, 0, x, y, w, h);
@@ -850,13 +879,27 @@ function replaceInk({ before, color, size, x, y, w, h }, shape, word) {
   const a = Math.max(0, (w - size) / 2);
   const b = Math.max(0, (h - size) / 2);
   drawCtx.beginPath();
-  if (word) {
-    drawCtx.font = '600 ' + h + 'px Arial, sans-serif';
+  if (word && Object.hasOwn(letterPaths, word)) {
+    const path = new Path2D();
+    const halfWidth = Math.min(a, .85 * b);
+    path.addPath(new Path2D(letterPaths[word]),
+      new DOMMatrix([halfWidth / 35, 0, 0, b / 50, -halfWidth, -b]));
+    drawCtx.stroke(path);
+  } else if (word) {
+    drawCtx.font = '400 ' + Math.min(h, size * 11) + 'px Arial, sans-serif';
     drawCtx.textAlign = 'center';
     const metrics = drawCtx.measureText(word);
-    const scale = Math.min(w / metrics.width, h / (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent));
+    const scale = Math.min(1, w / metrics.width, h / (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent));
     drawCtx.scale(scale, scale);
     drawCtx.fillText(word, 0, (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2);
+  } else if (shape.name === 'Star') {
+    for (let i = 0; i < 10; i++) {
+      const angle = i * Math.PI / 5;
+      const r = i % 2 ? .382 : 1;
+      drawCtx.lineTo(a * r * Math.sin(angle) / Math.sin(2 * Math.PI / 5),
+        b * (2 * (1 - r * Math.cos(angle)) / (1 + Math.cos(Math.PI / 5)) - 1));
+    }
+    drawCtx.closePath();
   } else if (shape.name === 'Circle or oval') {
     if (Math.max(a,b) <= 1.45 * Math.min(a,b)) drawCtx.arc(0, 0, Math.min(a,b), 0, 2 * Math.PI);
     else drawCtx.ellipse(0, 0, a, b, 0, 0, 2 * Math.PI);
@@ -1240,7 +1283,9 @@ document.getElementById('btnPipToggle').addEventListener('click', () => {
 
 function updateHud() {
   const pinchStr = STATE.pinchToDraw ? ' | PINCH-DRAW' : '';
-  hudTool.textContent = `${STATE.tool.toUpperCase()} (${STATE.size}px)${pinchStr}`;
+  const toolLabel = `${STATE.tool.toUpperCase()} (${STATE.size}px)${pinchStr}`;
+  if (hudTool.textContent === toolLabel && hudGestureMode.textContent === STATE.currentGesture) return;
+  hudTool.textContent = toolLabel;
   hudGestureMode.textContent = STATE.currentGesture;
 
   const gestureColors = {
@@ -1379,8 +1424,13 @@ function drawSkeleton(ctx, landmarks, w, h) {
 // =========================================================
 // Composite Animation Loop (Particles, Wand, Laser, Spotlight)
 // =========================================================
+let previewDirty = false;
 function mainVfxLoop() {
-  updateAndRenderParticles();
+  requestAnimationFrame(mainVfxLoop);
+  if (particles.length) updateAndRenderParticles();
+  const active = STATE.isDrawingShape || wandTrails.length || STATE.laserPoints.length || STATE.tool === 'spotlight';
+  if (!active && !previewDirty) return;
+  previewDirty = active;
 
   // Fresh clear of dynamic preview canvas each frame
   previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
@@ -1399,7 +1449,6 @@ function mainVfxLoop() {
   // 4. Spotlight aperture overlay
   renderSpotlight(previewCtx);
 
-  requestAnimationFrame(mainVfxLoop);
 }
 requestAnimationFrame(mainVfxLoop);
 
@@ -1415,25 +1464,15 @@ function onHandResults(results) {
   const w = window.innerWidth;
   const h = window.innerHeight;
 
-  // 1. AR Camera Video Layer
-  if (STATE.canvasMode === 'camera') {
-    cameraCtx.save();
-    cameraCtx.clearRect(0, 0, w, h);
-    cameraCtx.translate(w, 0);
-    cameraCtx.scale(-1, 1);
-    cameraCtx.drawImage(results.image, 0, 0, w, h);
-    cameraCtx.restore();
-  } else {
-    cameraCtx.clearRect(0, 0, w, h);
+  // The mirrored video is composited directly by the browser.
+  const showPip = pipContainer.style.display !== 'none';
+  if (showPip) {
+    pipCtx.save();
+    pipCtx.translate(pipCanvas.width, 0);
+    pipCtx.scale(-1, 1);
+    pipCtx.drawImage(results.image, 0, 0, pipCanvas.width, pipCanvas.height);
+    pipCtx.restore();
   }
-
-  // 2. Picture-in-Picture Mini Viewport
-  pipCtx.save();
-  pipCtx.clearRect(0, 0, pipCanvas.width, pipCanvas.height);
-  pipCtx.translate(pipCanvas.width, 0);
-  pipCtx.scale(-1, 1);
-  pipCtx.drawImage(results.image, 0, 0, pipCanvas.width, pipCanvas.height);
-  pipCtx.restore();
 
   if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
     virtualCursor.classList.remove('visible');
@@ -1447,7 +1486,7 @@ function onHandResults(results) {
 
   // Extract Primary Hand
   const lms = results.multiHandLandmarks[0];
-  drawSkeleton(pipCtx, lms, pipCanvas.width, pipCanvas.height);
+  if (showPip) drawSkeleton(pipCtx, lms, pipCanvas.width, pipCanvas.height);
 
   const rawX = (1.0 - lms[8].x) * w;
   const rawY = lms[8].y * h;
@@ -1462,8 +1501,7 @@ function onHandResults(results) {
   const smoothed = smoothPoint(rawTip, isDrawing);
 
   // Position Virtual Reticle
-  virtualCursor.style.left = `${smoothed.x}px`;
-  virtualCursor.style.top = `${smoothed.y}px`;
+  virtualCursor.style.transform = `translate3d(${smoothed.x}px, ${smoothed.y}px, 0) translate(-50%, -50%)`;
   virtualCursor.classList.add('visible');
 
   // Reticle Eraser Ring
@@ -1738,7 +1776,7 @@ async function initCameraAndTracker() {
 
   hands.setOptions({
     maxNumHands: 1,
-    modelComplexity: 1,
+    modelComplexity: 0,
     minDetectionConfidence: 0.65,
     minTrackingConfidence: 0.65,
   });
@@ -1750,8 +1788,8 @@ async function initCameraAndTracker() {
       onFrame: async () => {
         await hands.send({ image: videoElement });
       },
-      width: 1280,
-      height: 720,
+      width: 640,
+      height: 360,
     });
     await camera.start();
     STATE.cameraActive = true;
