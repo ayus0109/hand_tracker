@@ -10,10 +10,6 @@ A real-time, touchless digital drawing and note-taking application powered by **
   - 21 3D hand landmarks tracked in real time using Google MediaPipe Tasks API.
   - **Apple Vision Pro Pinch-to-Draw**: Relax your hand and simply pinch thumb and index finger together to draw, eliminating "gorilla arm" fatigue.
   - **3D Z-Depth Contact**: Pushing hand forward towards the camera touches a virtual glass plane, lifting hand hovers without leaving phantom tails.
-- **✨ "Bring to Life" Living Doodles**:
-  - Draw any doodle (a fish, bird, butterfly, star, or creature) and activate **Alive Mode** (`W` or ✨ button).
-  - The drawing lifts off the page into an autonomous, swimming/floating animated creature with sine-wave body undulation, autonomous swimming kinematics, and floating bubble trails!
-  - **Interactive Hand Reactivity**: The creature is attracted to your finger when pointing or pinching (like feeding a pet fish!), and darts away when startled with an open palm!
 - **Presenter Suite**:
   - **Laser Pointer** (`K`): Dynamic, glowing ruby laser trail that evaporates after 1.3 seconds, perfect for presentations and lectures without cluttering the board.
   - **Spotlight Mode** (`J`): Dims the screen by 75% with a smooth feathered circular aperture following your finger.
@@ -29,7 +25,7 @@ A real-time, touchless digital drawing and note-taking application powered by **
   - **Pure Whiteboard**: Crisp digital whiteboard with Picture-in-Picture (PiP) mini-camera in the corner.
   - **Dark Blackboard**: Slate chalkboard theme ideal for presentations and glowing sketches.
 - **One-Click Export**: High-resolution **PNG**, **JPG**, and multi-format **PDF** note export.
-- **Auditory & Visual Feedback**: Audio clicks, magic chimes, and snap pops via Windows `winsound` / Web Audio API.
+- **Auditory & Visual Feedback**: Audio clicks and snap sounds via Windows `winsound` and the Web Audio API.
 
 ---
 
@@ -41,9 +37,7 @@ A real-time, touchless digital drawing and note-taking application powered by **
 | **Select / Hover** | Index & Middle fingers UP (✌️ Peace sign) | Move pointer across screen, hover over buttons to activate |
 | **Pinch Click** | Touch Thumb tip and Index tip together (🤏) | Instantly clicks any hovered toolbar button |
 | **Quick Eraser** | Open palm (🖐️) or 3+ fingers extended | Activates large circular eraser to wipe strokes |
-| **Fish Interaction** | Point / Pinch near Living Doodle | Attracts doodle to swim toward your finger (feed fish) |
-| **Fish Scatter** | Open palm near Living Doodle | Frightens doodle, causing it to dart away with bubbles |
-| **Clear Canvas** | Hover over 'Clear' button or press `C` | Clears canvas and active living doodles |
+| **Clear Canvas** | Hover over 'Clear' button or press `C` | Clears the canvas |
 
 ---
 
@@ -51,8 +45,6 @@ A real-time, touchless digital drawing and note-taking application powered by **
 
 | Key | Function |
 |---|---|
-| `W` | **Bring Doodle Alive!** (Transforms last drawing into swimming/living doodle) |
-| `F` | **Freeze Living Doodles** (Bakes swimming creatures back into static ink) |
 | `N` | Select **Neon Glow Ink** tool |
 | `V` | Select **Laser Wand** decaying trail tool |
 | `K` | Select **Laser Pointer** tool |
@@ -61,7 +53,7 @@ A real-time, touchless digital drawing and note-taking application powered by **
 | `Q` or `ESC` | Quit application |
 | `Z` | Undo last stroke |
 | `Y` | Redo stroke |
-| `C` | Clear canvas and living doodles |
+| `C` | Clear canvas |
 | `S` | Save current notes as PNG image |
 | `P` | Export current notes as PDF document |
 | `M` | Cycle background mode (*AR Camera* ➔ *Whiteboard* ➔ *Blackboard*) |
@@ -123,6 +115,16 @@ python test_system.py
 ## 🌐 Web App Deployment (Zero Backend, 100% Client-Side)
 
 AirScribe is also built as a modern, high-performance **Web Application** inside `web/` that runs directly in any modern web browser (Chrome, Edge, Firefox, Safari).
+
+### Recognize shapes and handwriting
+
+1. Write one English word or short line, or draw a shape with the Pen.
+2. Choose **Recognize ink** in the toolbar or press **B**, then drag a box around the ink you want to check. Use the mouse or your drawing gesture.
+3. Choose **Identify shape** or **Read handwriting**. You can edit and copy the recognized text. The original ink stays on the board.
+
+Shape recognition checks for lines, triangles, rectangles (including squares), and circles or ovals. It uses the selected ink's geometry and can work without the model download. Handwriting uses the [TrOCR handwritten model](https://huggingface.co/Xenova/trocr-small-handwritten) in a browser worker. The first read downloads about 64 MB of model weights. Recognition runs on the device and takes only the selected ink, with no webcam image or grid. Open the whiteboard through its local server or a hosted page for handwriting recognition.
+
+Run the ink preprocessing and shape checks with `node --test test_ink_recognition.js`.
 
 ### Why Deploy the Web Version?
 - **Zero Server Costs**: Computer vision inference runs 100% client-side using WebAssembly and WebGL through `@mediapipe/hands`.

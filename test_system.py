@@ -2,7 +2,7 @@
 Automated unit and integration test suite for Virtual Whiteboard.
 Validates tracking initialization, canvas engine operations, undo/redo,
 shapes, smart shape snapping, presenter tools (Laser, Spotlight),
-animated living doodles ("Bring to Life"), UI interactions, and PDF/image export.
+UI interactions, and PDF/image export.
 """
 
 import os
@@ -215,41 +215,6 @@ class TestVirtualWhiteboard(unittest.TestCase):
         self.assertEqual(spot_rendered.shape, dummy_frame.shape)
         # Inside spotlight should be brighter than the dimmed outer region
         self.assertGreater(spot_rendered[300, 300, 0], spot_rendered[50, 50, 0])
-
-    def test_10_alive_doodle_bring_to_life(self):
-        """Validates drawing a doodle, bringing it alive, updating motion, and freezing."""
-        engine = CanvasEngine(self.width, self.height)
-        engine.set_tool(ToolType.PEN)
-
-        # Draw a doodle (e.g. fish shape)
-        for x in range(200, 300, 5):
-            engine.process_point((x, 250), "DRAW")
-        engine.finish_stroke()
-
-        self.assertEqual(len(engine.alive_doodles), 0)
-
-        # Bring to life!
-        ok, msg = engine.animate_last_drawing()
-        self.assertTrue(ok, "Doodle should successfully come alive")
-        self.assertEqual(len(engine.alive_doodles), 1)
-
-        doodle = engine.alive_doodles[0]
-        initial_x = doodle.x
-
-        # Update motion
-        engine.update_alive_doodles(hand_pt=(400, 250), gesture="SELECT")
-        self.assertNotEqual(doodle.x, initial_x, "Living doodle should move via kinematics")
-
-        # Test rendering
-        dummy_frame = np.zeros((self.height, self.width, 3), dtype=np.uint8)
-        rendered = engine.render_alive_doodles(dummy_frame)
-        self.assertEqual(rendered.shape, dummy_frame.shape)
-
-        # Freeze back to canvas
-        freeze_ok = engine.freeze_alive_doodles()
-        self.assertTrue(freeze_ok)
-        self.assertEqual(len(engine.alive_doodles), 0)
-        self.assertGreater(np.count_nonzero(engine.canvas[:, :, 3]), 0, "Frozen doodle should be baked onto canvas")
 
 
 if __name__ == "__main__":

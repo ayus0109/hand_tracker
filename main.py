@@ -2,7 +2,7 @@
 Virtual Whiteboard Using Hand Gestures.
 Main application orchestrating webcam capture, MediaPipe hand tracking,
 ergonomic depth/pinch drawing, smart shape snapping, presenter tools (Laser, Spotlight),
-animated living doodles ("Bring to Life"), and document export.
+and document export.
 """
 
 import sys
@@ -105,12 +105,6 @@ class VirtualWhiteboardApp:
             else:
                 self.ui.show_toast("Failed to export PDF")
 
-        elif action == "ALIVE":
-            ok, msg = self.canvas_engine.animate_last_drawing()
-            if ok:
-                self.ui.play_sound("magic")
-            self.ui.show_toast(msg)
-
         elif action == "TOGGLE_SNAP":
             self.canvas_engine.auto_shape_snap = not self.canvas_engine.auto_shape_snap
             state_str = "ON" if self.canvas_engine.auto_shape_snap else "OFF"
@@ -125,7 +119,7 @@ class VirtualWhiteboardApp:
         """Main application execution loop."""
         self.setup()
         self.is_running = True
-        self.ui.show_toast("Welcome! Index to Draw, Peace sign to Select, [W] to Bring Doodle Alive ✨", duration=4.0)
+        self.ui.show_toast("Welcome! Index finger to draw, two fingers to select.", duration=4.0)
 
         print("\n=======================================================")
         print("          Virtual Whiteboard Application Active        ")
@@ -136,8 +130,6 @@ class VirtualWhiteboardApp:
         print("  - Open Palm / 3+ Fingers: Eraser Mode")
         print("  - Thumb + Index Pinch: Instant Click / Select")
         print(" Smart & Presenter Features:")
-        print("  - [W]: Bring your drawing alive! (swimming/floating doodle)")
-        print("  - [F]: Freeze / bake living doodles back to canvas")
         print("  - [N]: Toggle Smart Shape Snapping (Circle, Rect, Line)")
         print("  - [K]: Presenter Laser Pointer (fading trail)")
         print("  - [J]: Presenter Spotlight Mode")
@@ -204,17 +196,12 @@ class VirtualWhiteboardApp:
             # 7. Render live shape ghost preview
             display_frame = self.canvas_engine.render_preview(display_frame)
 
-            # 8. Update and render living doodles ("Bring to Life")
-            if self.canvas_engine.alive_doodles:
-                self.canvas_engine.update_alive_doodles(cursor_pt, gesture)
-                display_frame = self.canvas_engine.render_alive_doodles(display_frame)
-
-            # 9. Render Presenter Tools: Laser & Spotlight
+            # 8. Render Presenter Tools: Laser & Spotlight
             display_frame = self.canvas_engine.render_laser(display_frame)
             if self.canvas_engine.active_tool == ToolType.SPOTLIGHT and cursor_pt is not None:
                 display_frame = self.canvas_engine.render_spotlight(display_frame, cursor_pt)
 
-            # 10. Render Hand Skeleton Visualizer
+            # 9. Render Hand Skeleton Visualizer
             if hand_info["detected"]:
                 landmarks = hand_info["landmarks"]
                 if self.canvas_engine.canvas_mode == CanvasMode.CAMERA_OVERLAY:
@@ -224,19 +211,19 @@ class VirtualWhiteboardApp:
             elif self.canvas_engine.canvas_mode != CanvasMode.CAMERA_OVERLAY:
                 self.ui.render_pip(display_frame, frame, self.tracker, None)
 
-            # 11. Compute FPS
+            # 10. Compute FPS
             curr_time = time.time()
             fps_instant = 1.0 / max(0.001, curr_time - self.prev_time)
             self.fps = 0.9 * self.fps + 0.1 * fps_instant
             self.prev_time = curr_time
 
-            # 12. Render UI HUD, Toolbars, Cursors & Toasts
+            # 11. Render UI HUD, Toolbars, Cursors & Toasts
             display_frame = self.ui.render(display_frame, self.canvas_engine, hand_info, self.fps)
 
-            # 13. Display Frame
+            # 12. Display Frame
             cv2.imshow("Virtual Whiteboard", display_frame)
 
-            # 14. Handle Keyboard Shortcuts
+            # 13. Handle Keyboard Shortcuts
             key = cv2.waitKey(1) & 0xFF
             if key != 255:
                 self._handle_key(key)
@@ -250,7 +237,6 @@ class VirtualWhiteboardApp:
 
         elif key in (ord('c'), ord('C')):    # C: Clear
             self.canvas_engine.clear()
-            self.canvas_engine.clear_alive_doodles()
             self.ui.play_sound("clear")
             self.ui.show_toast("Canvas Cleared")
 
@@ -261,16 +247,6 @@ class VirtualWhiteboardApp:
         elif key in (ord('y'), ord('Y')):    # Y: Redo
             ok = self.canvas_engine.redo()
             self.ui.show_toast("Redo" if ok else "Nothing to redo")
-
-        elif key in (ord('w'), ord('W')):    # W: Bring doodle alive!
-            ok, msg = self.canvas_engine.animate_last_drawing()
-            if ok:
-                self.ui.play_sound("magic")
-            self.ui.show_toast(msg)
-
-        elif key in (ord('f'), ord('F')):    # F: Freeze living doodles
-            ok = self.canvas_engine.freeze_alive_doodles()
-            self.ui.show_toast("Doodles baked to canvas" if ok else "No active doodles")
 
         elif key in (ord('n'), ord('N')):    # N: Toggle smart shape snapping
             self.canvas_engine.auto_shape_snap = not self.canvas_engine.auto_shape_snap

@@ -25,7 +25,6 @@ class ToolType(Enum):
     ARROW = "Arrow"
     LASER = "Laser"
     SPOTLIGHT = "Spotlight"
-    ALIVE = "Alive"
 
 
 # Window & Camera Settings

@@ -88,9 +88,7 @@ class UIOverlay:
             self.buttons.append(Button(btn_id, label, x, y_top, w_btn, h_btn, group="tool", data=tool_enum, icon=icon))
             x += w_btn + 4
 
-        # Magic Alive & Smart Snap Action Buttons
-        self.buttons.append(Button("act_alive", "Alive", x, y_top, 52, h_btn, group="action", data="ALIVE", icon="ALV"))
-        x += 52 + 4
+        # Shape snapping control
         self.buttons.append(Button("act_snap", "Snap", x, y_top, 46, h_btn, group="action", data="TOGGLE_SNAP", icon="SNP"))
         x += 46 + 8
 
@@ -159,10 +157,6 @@ class UIOverlay:
                 winsound.Beep(1200, 60)
             elif sound_type == "clear":
                 winsound.Beep(650, 75)
-            elif sound_type == "magic":
-                winsound.Beep(1050, 45)
-                winsound.Beep(1400, 50)
-                winsound.Beep(1760, 65)
             elif sound_type == "snap":
                 winsound.Beep(1600, 45)
         except Exception:
@@ -237,14 +231,7 @@ class UIOverlay:
 
         elif btn.group == "action":
             action = btn.data
-            if action == "ALIVE":
-                ok, msg = canvas_engine.animate_last_drawing()
-                if ok:
-                    self.play_sound("magic")
-                self.show_toast(msg)
-                return "ALIVE"
-
-            elif action == "TOGGLE_SNAP":
+            if action == "TOGGLE_SNAP":
                 canvas_engine.auto_shape_snap = not canvas_engine.auto_shape_snap
                 state_str = "ON" if canvas_engine.auto_shape_snap else "OFF"
                 self.show_toast(f"Shape Snapping: {state_str}")
@@ -262,7 +249,6 @@ class UIOverlay:
 
             elif action == "CLEAR":
                 canvas_engine.clear()
-                canvas_engine.clear_alive_doodles()
                 self.play_sound("clear")
                 self.show_toast("Canvas Cleared")
                 return "CLEAR"
@@ -348,11 +334,6 @@ class UIOverlay:
         bg_color = (36, 38, 46)
         border_color = (65, 70, 82)
         text_color = (225, 225, 230)
-
-        if btn.btn_id == "act_alive":
-            bg_color = (60, 35, 75)
-            border_color = (180, 80, 220)
-            text_color = (240, 200, 255)
 
         if is_active:
             bg_color = (200, 85, 30)      # Rich Indigo/Cyan Accent (BGR)
@@ -449,10 +430,7 @@ class UIOverlay:
         snap_str = "Snap: ON" if canvas_engine.auto_shape_snap else "Snap: OFF"
         cv2.putText(frame, f"{ergo_str} | {snap_str}", (card_x + 12, card_y + 42), font, 0.36, (180, 185, 195), 1, cv2.LINE_AA)
 
-        # Living Doodles / Tool
-        num_alive = len(canvas_engine.alive_doodles)
-        alive_str = f" | {num_alive} Alive ✨" if num_alive > 0 else ""
-        tool_str = f"Tool: {canvas_engine.active_tool.value}{alive_str}"
+        tool_str = f"Tool: {canvas_engine.active_tool.value}"
         cv2.putText(frame, tool_str, (card_x + 12, card_y + 60), font, 0.36, (215, 215, 220), 1, cv2.LINE_AA)
 
         # FPS

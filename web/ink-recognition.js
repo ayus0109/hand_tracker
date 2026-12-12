@@ -1,0 +1,194 @@
+(function () {
+  'use strict';
+
+  function extractInk({ data, width, height }) {
+    const alphaThreshold = 32;
+    let left = width;
+    let right = -1;
+    let top = height;
+    let bottom = -1;
+    let count = 0;
+    for (let y = 0; y < height; y++) {
+      for (let x = 0; x < width; x++) {
+        if (data[(y * width + x) * 4 + 3] < alphaThreshold) continue;
+        left = Math.min(left, x);
+        right = Math.max(right, x);
+        top = Math.min(top, y);
+        bottom = Math.max(bottom, y);
+        count++;
+      }
+    }
+    if (count < 12) return null;
+
+    const inkWidth = right - left + 1;
+    const inkHeight = bottom - top + 1;
+    const mask = new Uint8Array(inkWidth * inkHeight);
+    for (let y = 0; y < inkHeight; y++) {
+      for (let x = 0; x < inkWidth; x++) {
+        const source = ((y + top) * width + x + left) * 4 + 3;
+        mask[y * inkWidth + x] = Number(data[source] >= alphaThreshold);
+      }
+    }
+    return { mask, width: inkWidth, height: inkHeight };
+  }
+
+  function handwritingImage(ink) {
+    const padding = Math.max(6, Math.round(ink.height * 0.16));
+    const width = ink.width + 2 * padding;
+    const height = ink.height + 2 * padding;
+    const data = new Uint8Array(width * height).fill(255);
+    for (let y = 0; y < ink.height; y++) {
+      for (let x = 0; x < ink.width; x++) {
+        if (ink.mask[y * ink.width + x]) data[(y + padding) * width + x + padding] = 0;
+      }
+    }
+    return { data, width, height };
+  }
+
+  function sampleInk(ink) {
+    const step = Math.max(1, Math.max(ink.width, ink.height) / 72);
+    const width = Math.ceil(ink.width / step);
+    const height = Math.ceil(ink.height / step);
+    const pixels = new Uint8Array(width * height);
+    for (let y = 0; y < ink.height; y++) {
+      for (let x = 0; x < ink.width; x++) {
+        if (ink.mask[y * ink.width + x]) pixels[Math.floor(y / step) * width + Math.floor(x / step)] = 1;
+      }
+    }
+    const points = [];
+    for (let x = 0; x < width; x++) {
+      for (let y = 0; y < height; y++) {
+        if (pixels[y * width + x]) points.push({ x, y });
+      }
+    }
+    return { points, width, height };
+  }
+
+  function isLine(points) {
+    let sumX = 0;
+    let sumY = 0;
+    let sumXX = 0;
+    let sumYY = 0;
+    let sumXY = 0;
+    for (const { x, y } of points) {
+      sumX += x;
+      sumY += y;
+      sumXX += x * x;
+      sumYY += y * y;
+      sumXY += x * y;
+    }
+    const n = points.length;
+    const xx = sumXX - sumX * sumX / n;
+    const yy = sumYY - sumY * sumY / n;
+    const xy = sumXY - sumX * sumY / n;
+    const spread = Math.hypot(xx - yy, 2 * xy);
+    // Ratio of perpendicular to parallel variance along the best-fitting axis.
+    return (xx + yy - spread) < 0.024 * (xx + yy + spread);
+  }
+
+  function cross(a, b, c) {
+    return (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+  }
+
+  function convexHull(points) {
+    // sampleInk produces points sorted by x and then y.
+    function chain(ordered) {
+      const edge = [];
+      for (const point of ordered) {
+        while (edge.length > 1 && cross(edge.at(-2), edge.at(-1), point) <= 0) edge.pop();
+        edge.push(point);
+      }
+      edge.pop();
+      return edge;
+    }
+    return chain(points).concat(chain([...points].reverse()));
+  }
+
+  function squaredDistance(a, b) {
+    return (a.x - b.x) ** 2 + (a.y - b.y) ** 2;
+  }
+
+  function segmentDistance(point, start, end) {
+    const dx = end.x - start.x;
+    const dy = end.y - start.y;
+    const fraction = ((point.x - start.x) * dx + (point.y - start.y) * dy) / (dx * dx + dy * dy);
+    const t = Math.max(0, Math.min(1, fraction));
+    return Math.hypot(point.x - start.x - t * dx, point.y - start.y - t * dy);
+  }
+
+  function simplifyHull(corners, tolerance) {
+    while (corners.length > 3) {
+      let remove = -1;
+      let smallest = tolerance;
+      for (let i = 0; i < corners.length; i++) {
+        const previous = corners[(i + corners.length - 1) % corners.length];
+        const next = corners[(i + 1) % corners.length];
+        const distance = segmentDistance(corners[i], previous, next);
+        if (distance < smallest) {
+          smallest = distance;
+          remove = i;
+        }
+      }
+      if (remove < 0) break;
+      corners.splice(remove, 1);
+    }
+    return corners;
+  }
+
+  function hasRightAngles(corners) {
+    return corners.every((corner, i) => {
+      const previous = corners[(i + 3) % 4];
+      const next = corners[(i + 1) % 4];
+      const product = (previous.x - corner.x) * (next.x - corner.x)
+        + (previous.y - corner.y) * (next.y - corner.y);
+      const lengths = Math.sqrt(squaredDistance(previous, corner) * squaredDistance(next, corner));
+      return Math.abs(product / lengths) <= 0.38;
+    });
+  }
+
+  function fitsPolygon(points, corners, tolerance) {
+    const edges = corners.map((corner, i) => [corner, corners[(i + 1) % corners.length]]);
+    const nearEdge = points.filter((point) => edges.some(([a, b]) => segmentDistance(point, a, b) <= tolerance));
+    if (nearEdge.length < 0.89 * points.length) return false;
+    // Require ink along every edge so an open loop or an angle is not a polygon.
+    return edges.every(([a, b]) => [0.18, 0.39, 0.61, 0.82].every((fraction) => {
+      const probe = { x: a.x + (b.x - a.x) * fraction, y: a.y + (b.y - a.y) * fraction };
+      return points.some((point) => squaredDistance(point, probe) <= tolerance ** 2);
+    }));
+  }
+
+  function fitsOval(points, width, height) {
+    const halfWidth = (width - 1) / 2;
+    const halfHeight = (height - 1) / 2;
+    const sectors = new Set();
+    let nearOutline = 0;
+    for (const point of points) {
+      const x = (point.x - halfWidth) / halfWidth;
+      const y = (point.y - halfHeight) / halfHeight;
+      const radius = Math.hypot(x, y);
+      if (radius < 0.68 || radius > 1.19) continue;
+      nearOutline++;
+      sectors.add(Math.floor((Math.atan2(y, x) + Math.PI) * 12 / Math.PI) % 24);
+    }
+    return nearOutline >= 0.85 * points.length && sectors.size >= 22;
+  }
+
+  function detectShape(ink) {
+    if (Math.max(ink.width, ink.height) < 26) return null;
+    const { points, width, height } = sampleInk(ink);
+    if (points.length < 12) return null;
+    if (isLine(points)) return 'Line';
+    if (Math.min(width, height) < 12) return null;
+    const diagonal = Math.hypot(width, height);
+    const corners = simplifyHull(convexHull(points), diagonal * 0.055);
+    const polygon = corners.length === 3 ? 'Triangle'
+      : corners.length === 4 && hasRightAngles(corners) ? 'Rectangle' : null;
+    if (polygon && fitsPolygon(points, corners, diagonal * 0.07)) return polygon;
+    if (fitsOval(points, width, height)) return 'Circle or oval';
+    return null;
+  }
+
+  const recognition = { extractInk, detectShape, handwritingImage };
+  if (typeof module === 'object' && module.exports) module.exports = recognition;
+  else window.InkRecognition = recognition;
+}());
