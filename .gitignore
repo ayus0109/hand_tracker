@@ -12,6 +12,7 @@ ENV/
 saved_notes/
 test_output/
 web/handwriting-assets/
+web/vision-0.10.14/
 
 # IDE & OS
 .vscode/

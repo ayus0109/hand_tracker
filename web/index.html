@@ -12,8 +12,7 @@
   <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
 
   <!-- MediaPipe & PDF Dependencies -->
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
-  <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+  <script src="hand-input.js?v=1"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
   <link rel="stylesheet" href="style.css?v=tracking3" />
@@ -409,7 +408,7 @@
 
     <div class="hud-item">
       <span class="hud-label">Engine</span>
-      <span class="hud-value badge-fps" id="hudFps">60 FPS</span>
+      <span class="hud-value badge-fps" id="hudFps">— FPS</span>
     </div>
   </aside>
 
@@ -486,9 +485,9 @@
           </div>
 
           <div class="gesture-card">
-            <div class="gesture-card-badge">⏳ 0.5s Hover Dwell</div>
+            <div class="gesture-card-badge">⏳ 0.4s Hover Dwell</div>
             <h4>Dwell-to-Select</h4>
-            <p>Hold your 2-finger cursor over any toolbar button for half a second to automatically click it without touching your screen.</p>
+            <p>Hold two fingers over a toolbar button for 0.4 seconds to select it. Move away before selecting it again.</p>
           </div>
 
           <div class="gesture-card">
@@ -572,7 +571,9 @@
 
   <!-- App Script -->
   <script src="letter-weights.js?v=1"></script>
+  <script src="gesture-weights.js?v=1"></script>
+  <script src="gesture-classifier.js?v=1"></script>
   <script src="ink-recognition.js?v=tracking3"></script>
-  <script src="app.js?v=tracking3"></script>
+  <script src="app.js?v=tracking4"></script>
 </body>
 </html>

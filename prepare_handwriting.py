@@ -39,6 +39,13 @@ def prepare_file(name):
 
 
 if __name__ == "__main__":
+    # Render runs this script for the static site. Serve the tracking runtime
+    # locally when possible, with a CDN fallback if npm is unavailable.
+    from prepare_vision import prepare
+    try:
+        prepare()
+    except OSError as error:
+        print("Using CDN tracking runtime:", error)
     marker = DESTINATION / "ready.txt"
     marker.unlink(missing_ok=True)
     with ThreadPoolExecutor(max_workers=3) as pool:

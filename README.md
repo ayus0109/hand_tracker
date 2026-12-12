@@ -116,6 +116,16 @@ python test_system.py
 
 AirScribe is also built as a modern, high-performance **Web Application** inside `web/` that runs directly in any modern web browser (Chrome, Edge, Firefox, Safari).
 
+### Hand tracking in the browser
+
+The browser asks for up to 60 camera frames per second. A worker runs MediaPipe Lite on one frame at a time. If the camera produces frames faster than the worker can process them, only the newest frame is used next. Between detections, the app can follow a fingertip patch for up to 140 ms to continue a pen stroke. The FPS counter measures completed landmark detections, excluding these additional cursor updates. Browsers without the required worker support use the previous MediaPipe Hands pipeline.
+
+The gesture classifier takes 25 normalized distances between landmarks. It distinguishes drawing, selecting, erasing, a fist and other poses. Pinch uses thumb-to-index distance relative to palm size. The gesture classifier is trained separately from Google's pretrained palm and hand-landmark networks.
+
+To reproduce training, install NumPy and OpenCV and run `python train_gestures.py path/to/cache`. The script checks the SHA-256 of the [HaGRID landmark archive](https://github.com/Raoina/Hand-Gesture-Classification/tree/90c210b71310864f25da6bfa9ca20ad800208205/dataset), groups 18 pose labels into five actions and writes both copies of `gesture-weights.js`. The seeded split uses 20,541 training and 5,134 test rows. It is stratified by source label, not split by person. Static test accuracy does not measure webcam performance, motion or pinching.
+
+The Lite tracker is already included. To rebuild it with MediaPipe and FlatBuffers installed, run `python prepare_hand_tracker.py`. This packages Google's [palm detector](https://storage.googleapis.com/mediapipe-assets/palm_detection_lite.tflite) and [landmark model](https://storage.googleapis.com/mediapipe-assets/hand_landmark_lite.tflite) with compatible input normalization metadata from the existing desktop task. Run `node --test test_tracking.js test_ink_recognition.js` to check browser logic.
+
 ### Recognize shapes and handwriting
 
 Use the Pen to draw a shape or write an English word. After a 1.4 second pause the board replaces the strokes with a clean shape or typed text in the same color. Press **Ctrl+Z** to restore the original strokes or **B** to toggle automatic correction. Neon and highlighter strokes stay freehand.

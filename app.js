@@ -9,7 +9,7 @@
 // Configuration & Application State
 // =========================================================
 const CONFIG = {
-  dwellTimeMs: 520,
+  dwellTimeMs: 400,
   pinchThresholdNorm: 0.052,
   smoothAlphaDraw: 0.54,
   smoothAlphaHover: 0.8,
@@ -55,8 +55,9 @@ const STATE = {
   strokeInProgress: false,
 
   // Performance Telemetry
-  fps: 60,
-  lastFrameTime: performance.now(),
+  fps: 0,
+  fpsStart: 0,
+  fpsFrames: 0,
   cameraActive: false,
 };
 
@@ -622,7 +623,9 @@ function drawSmoothStrokeSegment(points, color, size, isHighlighter, isNeon) {
   const p2 = points[points.length - 1];
 
   drawCtx.beginPath();
-  if (points.length === 2) {
+  if (points.length === 2 || STATE.strokeInProgress) {
+    // Hand samples are already filtered. Draw through the newest fingertip
+    // instead of leaving the ink half a frame behind the cursor.
     drawCtx.moveTo(p1.x, p1.y);
     drawCtx.lineTo(p2.x, p2.y);
   } else {
@@ -998,8 +1001,7 @@ function smoothPoint(rawPoint, isDrawing) {
   const dist = Math.hypot(dx, dy);
 
   const baseAlpha = isDrawing ? CONFIG.smoothAlphaDraw : CONFIG.smoothAlphaHover;
-  const speedBoost = Math.min(0.45, dist / 110.0);
-  const alpha = Math.min(0.95, baseAlpha + speedBoost);
+  const alpha = Math.min(1, baseAlpha + dist / 65);
 
   const sx = alpha * rawPoint.x + (1.0 - alpha) * STATE.smoothIndexTip.x;
   const sy = alpha * rawPoint.y + (1.0 - alpha) * STATE.smoothIndexTip.y;
@@ -1041,6 +1043,16 @@ function classifyGestures(landmarks) {
 
   const [thumb, index, middle, ring, pinky] = fingers;
   const numExtended = fingers.filter(Boolean).length;
+
+  const prediction = predictGesture(landmarks, videoElement.videoWidth || 640, videoElement.videoHeight || 360);
+  if (prediction) {
+    // Pinching is a continuous distance, separate from the learned static poses.
+    const threshold = STATE.currentGesture === 'PINCH' ? .19 : .13;
+    if (prediction.pinch < threshold && prediction.gesture !== 'FIST') return 'PINCH';
+    // Require a clear open hand before allowing destructive erasure.
+    if (prediction.gesture === 'ERASER') return prediction.confidence >= .9 ? 'ERASER' : 'NONE';
+    return prediction.confidence >= .55 ? prediction.gesture : 'NONE';
+  }
 
   // Pinch distance between index tip (8) and thumb tip (4)
   const pinchDist = Math.hypot(landmarks[8].x - landmarks[4].x, landmarks[8].y - landmarks[4].y);
@@ -1085,23 +1097,18 @@ function checkToolbarHover(cursorPt, isPinching) {
     STATE.hoveredElement = targetBtn;
     STATE.hoverStartTime = now;
     STATE.dwellProgress = 0;
-    if (isPinching) {
-      triggerButtonAction(targetBtn);
-    }
-    return targetBtn;
   }
+  // A held gesture may span many frames. Fire only once until the pointer leaves.
+  if (STATE.dwellProgress === 1) return targetBtn;
 
   const elapsed = now - STATE.hoverStartTime;
-  STATE.dwellProgress = Math.min(1.0, elapsed / CONFIG.dwellTimeMs);
+  STATE.dwellProgress = isPinching ? 1 : Math.min(1.0, elapsed / CONFIG.dwellTimeMs);
 
   const circumference = 2 * Math.PI * 20; // ~125.6
   const offset = circumference * (1.0 - STATE.dwellProgress);
   dwellFillCircle.style.strokeDashoffset = offset;
 
-  if (STATE.dwellProgress >= 1.0 || isPinching) {
-    triggerButtonAction(targetBtn);
-    resetDwell();
-  }
+  if (STATE.dwellProgress === 1) triggerButtonAction(targetBtn);
 
   return targetBtn;
 }
@@ -1455,11 +1462,39 @@ requestAnimationFrame(mainVfxLoop);
 // =========================================================
 // Frame Processing & MediaPipe Results
 // =========================================================
+function moveCursor(point) {
+  virtualCursor.style.transform = `translate3d(${point.x}px, ${point.y}px, 0) translate(-50%, -50%)`;
+}
+
 function onHandResults(results) {
+  if (results.motionTip) {
+    // Optical tracking may continue an existing stroke, never start one,
+    // activate a button, erase ink, or change the gesture.
+    if (isMouseDown || !['DRAW','SELECT','PINCH'].includes(STATE.currentGesture)) return;
+    const tip = results.motionTip;
+    const point = smoothPoint({ x: (1 - tip.x) * innerWidth, y: tip.y * innerHeight }, STATE.strokeInProgress);
+    moveCursor(point);
+    if (point.y >= 95 && STATE.tool === 'pen' && STATE.strokeInProgress &&
+        (STATE.currentGesture === 'DRAW' || (STATE.pinchToDraw && STATE.currentGesture === 'PINCH'))) {
+      STATE.currentStrokePoints.push(point);
+      drawSmoothStrokeSegment(STATE.currentStrokePoints, STATE.color, STATE.size, false, false);
+      STATE.prevPoint = point;
+    }
+    return;
+  }
   const now = performance.now();
-  STATE.fps = Math.round(1000 / Math.max(1, now - STATE.lastFrameTime));
-  STATE.lastFrameTime = now;
-  hudFps.textContent = `${STATE.fps} FPS`;
+  if (!STATE.fpsStart || now - STATE.fpsStart > 2000) {
+    STATE.fpsStart = now;
+    STATE.fpsFrames = 0;
+  } else {
+    STATE.fpsFrames++;
+  }
+  if (now - STATE.fpsStart >= 500) {
+    STATE.fps = Math.round(STATE.fpsFrames * 1000 / (now - STATE.fpsStart));
+    hudFps.textContent = `${STATE.fps} FPS`;
+    STATE.fpsStart = now;
+    STATE.fpsFrames = 0;
+  }
 
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -1475,6 +1510,7 @@ function onHandResults(results) {
   }
 
   if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+    STATE.smoothIndexTip = null;
     virtualCursor.classList.remove('visible');
     resetDwell();
     if (!isMouseDown) finishStroke();
@@ -1488,11 +1524,13 @@ function onHandResults(results) {
   const lms = results.multiHandLandmarks[0];
   if (showPip) drawSkeleton(pipCtx, lms, pipCanvas.width, pipCanvas.height);
 
-  const rawX = (1.0 - lms[8].x) * w;
-  const rawY = lms[8].y * h;
+  const tip = results.trackedTip || lms[8];
+  const rawX = (1.0 - tip.x) * w;
+  const rawY = tip.y * h;
   const rawTip = { x: rawX, y: rawY };
 
   // Classify Gesture
+  const previousGesture = STATE.currentGesture;
   const gesture = classifyGestures(lms);
   STATE.currentGesture = gesture;
   updateHud();
@@ -1501,7 +1539,7 @@ function onHandResults(results) {
   const smoothed = smoothPoint(rawTip, isDrawing);
 
   // Position Virtual Reticle
-  virtualCursor.style.transform = `translate3d(${smoothed.x}px, ${smoothed.y}px, 0) translate(-50%, -50%)`;
+  moveCursor(smoothed);
   virtualCursor.classList.add('visible');
 
   // Reticle Eraser Ring
@@ -1515,17 +1553,19 @@ function onHandResults(results) {
     FIST: '✊',
     NONE: '✋',
   };
-  cursorBadge.textContent = badgeMap[gesture] || '✋';
+  if (gesture !== previousGesture) cursorBadge.textContent = badgeMap[gesture] || '✋';
 
   // 3. Test Toolbar Interaction
   if (isMouseDown) return;
 
-  const hovered = checkToolbarHover(smoothed, gesture === 'PINCH');
   const inToolbarArea = smoothed.y < 95;
-  if (inToolbarArea || hovered) {
+  if (inToolbarArea) {
     finishStroke();
+    if (gesture === 'SELECT' || gesture === 'PINCH') checkToolbarHover(smoothed, gesture === 'PINCH');
+    else resetDwell();
     return;
   }
+  if (STATE.hoveredElement) resetDwell();
 
   // 4. Drawing & Eraser Mechanics
   if (gesture === 'ERASER' || STATE.tool === 'eraser') {
@@ -1770,33 +1810,18 @@ window.addEventListener('mouseup', (event) => {
 async function initCameraAndTracker() {
   showToast('Starting Camera & Gesture AI Engine...', '🚀', 3000);
 
-  const hands = new Hands({
-    locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`,
-  });
-
-  hands.setOptions({
-    maxNumHands: 1,
-    modelComplexity: 0,
-    minDetectionConfidence: 0.65,
-    minTrackingConfidence: 0.65,
-  });
-
-  hands.onResults(onHandResults);
-
+  function cameraError(err) {
+    STATE.cameraActive = false;
+    hudFps.textContent = '— FPS';
+    console.error('Camera access failed:', err);
+    showToast('Webcam not active. Mouse/Trackpad drawing is fully active!', '🖱️', 5000);
+  }
   try {
-    const camera = new Camera(videoElement, {
-      onFrame: async () => {
-        await hands.send({ image: videoElement });
-      },
-      width: 640,
-      height: 360,
-    });
-    await camera.start();
+    await startHandInput(videoElement, onHandResults, cameraError);
     STATE.cameraActive = true;
     showToast('Ready! Lift 1 finger to Draw, 2 to Hover', '✨', 3500);
   } catch (err) {
-    console.error('Camera access failed:', err);
-    showToast('Webcam not active. Mouse/Trackpad drawing is fully active!', '🖱️', 5000);
+    cameraError(err);
   }
 }
 

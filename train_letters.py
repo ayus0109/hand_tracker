@@ -6,7 +6,6 @@ import sys
 from urllib.request import urlretrieve
 
 import cv2
-import duckdb
 import numpy as np
 
 
@@ -15,6 +14,7 @@ SOURCE = ("https://huggingface.co/datasets/tanganke/emnist_letters/resolve/"
 
 
 def dataset(folder, split):
+    import duckdb
     path = folder / (split + ".parquet")
     if not path.exists():
         urlretrieve(SOURCE + split + "-00000-of-00001.parquet", path)
@@ -50,11 +50,13 @@ def pen_samples():
     return images, labels
 
 
-def train(x, y):
+def train(x, y, hidden_size=128):
     rng = np.random.default_rng(42)
     def weights(n, m):
         return rng.normal(0, (2/n)**0.5, (n, m)).astype(np.float32)
-    w, b, v, c = params = [weights(256, 128), np.zeros(128, 'f'), weights(128, 26), np.zeros(26, 'f')]
+    outputs = int(y.max()) + 1
+    w, b, v, c = params = [weights(x.shape[1], hidden_size), np.zeros(hidden_size, 'f'),
+                         weights(hidden_size, outputs), np.zeros(outputs, 'f')]
     means = [np.zeros_like(p) for p in params]
     squares = [np.zeros_like(p) for p in params]
     step = 0
