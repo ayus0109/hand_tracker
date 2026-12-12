@@ -16,7 +16,7 @@
   <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="style.css?v=autofix1" />
 </head>
 <body class="mode-camera">
 
@@ -141,7 +141,7 @@
       <div class="toolbar-divider"></div>
 
       <div class="toolbar-group" aria-label="Ink recognition" role="group">
-        <button class="tool-btn icon-only" id="btnRecognize" type="button" data-tool="recognize" data-tooltip="Recognize ink (B)" title="Recognize ink (B)" aria-label="Recognize ink (B)">
+        <button class="tool-btn icon-only active" id="btnRecognize" type="button" aria-pressed="true" data-tooltip="Auto-correct pen strokes (B)" title="Auto-correct pen strokes (B)" aria-label="Auto-correct pen strokes (B)">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 16l4-8 4 8m-6.5-3h5"/>
           </svg>
@@ -555,7 +555,7 @@
               </tr>
               <tr>
                 <td><kbd>B</kbd></td>
-                <td colspan="3">Recognize ink. Box one shape or one line of handwriting.</td>
+                <td colspan="3">Toggle automatic pen correction. Ctrl+Z restores your strokes.</td>
               </tr>
             </tbody>
           </table>
@@ -569,27 +569,9 @@
     </div>
   </div>
 
-  <dialog class="recognition-dialog" id="recognitionDialog" aria-labelledby="recognitionTitle">
-    <div class="recognition-header">
-      <h2 id="recognitionTitle">Recognize ink</h2>
-      <button class="action-btn recognition-dismiss" id="btnCloseRecognition" type="button" aria-label="Close recognition" autofocus>Close</button>
-    </div>
-    <canvas class="recognition-sample" id="recognitionSample" aria-label="Selected ink"></canvas>
-    <div class="recognition-actions">
-      <button class="action-btn" id="btnDetectShape" type="button">Identify shape</button>
-      <button class="action-btn" id="btnReadHandwriting" type="button">Read handwriting</button>
-    </div>
-    <p class="recognition-status" id="shapeResult" role="status" hidden></p>
-    <p class="recognition-status" id="handwritingStatus" role="status" hidden></p>
-    <div class="recognition-text" id="recognitionText" hidden>
-      <label for="recognizedWord">Recognized text</label>
-      <textarea id="recognizedWord" rows="2" spellcheck="false"></textarea>
-    </div>
-    <p class="recognition-hint">Select one shape or one line of English handwriting. The handwriting model downloads on first use.</p>
-  </dialog>
 
   <!-- App Script -->
-  <script src="ink-recognition.js"></script>
-  <script src="app.js"></script>
+  <script src="ink-recognition.js?v=autofix1"></script>
+  <script src="app.js?v=autofix1"></script>
 </body>
 </html>

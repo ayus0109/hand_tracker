@@ -29,7 +29,7 @@
         mask[y * inkWidth + x] = Number(data[source] >= alphaThreshold);
       }
     }
-    return { mask, width: inkWidth, height: inkHeight };
+    return { mask, width: inkWidth, height: inkHeight, left, top };
   }
 
   function handwritingImage(ink) {
@@ -173,22 +173,37 @@
     return nearOutline >= 0.85 * points.length && sectors.size >= 22;
   }
 
-  function detectShape(ink) {
+  function fitShape(ink) {
     if (Math.max(ink.width, ink.height) < 26) return null;
     const { points, width, height } = sampleInk(ink);
     if (points.length < 12) return null;
-    if (isLine(points)) return 'Line';
+    if (isLine(points)) {
+      const horizontal = width >= height;
+      const along = p => horizontal ? p.x : p.y;
+      const across = p => horizontal ? p.y : p.x;
+      const mean = pts => pts.reduce((sum, p) => sum + across(p), 0) / pts.length;
+      const length = (horizontal ? width : height) - 1;
+      const descending = mean(points.filter(p => along(p) < length * .2)) >
+        mean(points.filter(p => along(p) > length * .8));
+      return { name: 'Line', descending };
+    }
     if (Math.min(width, height) < 12) return null;
     const diagonal = Math.hypot(width, height);
     const corners = simplifyHull(convexHull(points), diagonal * 0.055);
     const polygon = corners.length === 3 ? 'Triangle'
       : corners.length === 4 && hasRightAngles(corners) ? 'Rectangle' : null;
-    if (polygon && fitsPolygon(points, corners, diagonal * 0.07)) return polygon;
-    if (fitsOval(points, width, height)) return 'Circle or oval';
+    if (polygon && fitsPolygon(points, corners, diagonal * 0.07)) {
+      return { name: polygon, corners: corners.map(p => [p.x / (width - 1), p.y / (height - 1)]) };
+    }
+    if (fitsOval(points, width, height)) return { name: 'Circle or oval' };
     return null;
   }
 
-  const recognition = { extractInk, detectShape, handwritingImage };
+  function detectShape(ink) {
+    return fitShape(ink)?.name || null;
+  }
+
+  const recognition = { extractInk, detectShape, fitShape, handwritingImage };
   if (typeof module === 'object' && module.exports) module.exports = recognition;
   else window.InkRecognition = recognition;
 }());

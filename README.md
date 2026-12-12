@@ -118,11 +118,9 @@ AirScribe is also built as a modern, high-performance **Web Application** inside
 
 ### Recognize shapes and handwriting
 
-1. Write one English word or short line, or draw a shape with the Pen.
-2. Choose **Recognize ink** in the toolbar or press **B**, then drag a box around the ink you want to check. Use the mouse or your drawing gesture.
-3. Choose **Identify shape** or **Read handwriting**. You can edit and copy the recognized text. The original ink stays on the board.
+Use the Pen to draw a shape or write an English word. After a 1.4 second pause the board replaces the strokes with a clean shape or typed text in the same color. Press **Ctrl+Z** to restore the original strokes or **B** to toggle automatic correction. Neon and highlighter strokes stay freehand.
 
-Shape recognition checks for lines, triangles, rectangles (including squares), and circles or ovals. It works without a download. Handwriting uses [TrOCR](https://huggingface.co/Xenova/trocr-small-handwritten) in a browser worker. Only selected ink is processed, entirely on the device. The first read loads about 68 MB of model files plus 23 MB for the runtime. Closing the dialog cancels a pending read. If loading fails or stalls, the reader retries once and then offers **Retry handwriting**.
+Lines, triangles, rectangles, circles and ovals use local geometry. Other ink goes to [TrOCR](https://huggingface.co/Xenova/trocr-small-handwritten) on your device. First use loads about 68 MB of model files and 23 MB for the runtime. Loading retries once if it stalls.
 
 Serve the app over HTTP or HTTPS. To host the reader on the same site, run `python prepare_handwriting.py` before publishing `web/`. The script verifies the files against pinned SHA-256 hashes and skips existing verified downloads. The Render blueprint uses this build command. For a manually configured Render static site, set the build command to `python3 prepare_handwriting.py` and the publish directory to `web`. Without the bundle the browser loads the runtime and model from external hosts.
 

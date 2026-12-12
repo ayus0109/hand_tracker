@@ -1,6 +1,6 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
-const { extractInk, detectShape, handwritingImage } = require('./web/ink-recognition.js');
+const { extractInk, detectShape, fitShape, handwritingImage } = require('./web/ink-recognition.js');
 
 function drawFixture(paths, strokeRadius = 3) {
   const width = 220;
@@ -38,6 +38,16 @@ test('detects open lines, closed triangles, rectangles, and ovals', () => {
     ['Circle or oval', [oval]],
   ];
   for (const [expected, paths] of examples) assert.equal(detectShape(extractInk(drawFixture(paths))), expected);
+});
+
+test('preserves placement and direction for in-place correction', () => {
+  const rising = extractInk(drawFixture([[[40, 140], [160, 30]]]));
+  assert.deepEqual([rising.left, rising.top], [37, 27]);
+  assert.equal(fitShape(rising).descending, true);
+  assert.equal(fitShape(extractInk(drawFixture([[[40, 30], [160, 140]]]))).descending, false);
+  const loop = [[80,143],[112,129],[148,108],[157,84],[146,60],[116,45],
+    [78,48],[42,78],[36,100],[49,131],[80,136],[114,130]];
+  assert.equal(detectShape(extractInk(drawFixture([loop]))), 'Circle or oval');
 });
 
 test('leaves ambiguous ink and open outlines unclassified', () => {

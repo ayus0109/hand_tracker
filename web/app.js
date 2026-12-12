@@ -120,19 +120,13 @@ const guideModalBackdrop = document.getElementById('guideModalBackdrop');
 const btnOpenGuide = document.getElementById('btnOpenGuide');
 const btnCloseGuide = document.getElementById('btnCloseGuide');
 const btnDismissGuide = document.getElementById('btnDismissGuide');
-const recognitionDialog = document.getElementById('recognitionDialog');
-const recognitionSample = document.getElementById('recognitionSample');
-const shapeResult = document.getElementById('shapeResult');
-const handwritingStatus = document.getElementById('handwritingStatus');
-const recognizedText = document.getElementById('recognitionText');
-const recognizedWord = document.getElementById('recognizedWord');
-const readHandwritingButton = document.getElementById('btnReadHandwriting');
-
-let selectedInk = null;
+let autoFix = true;
+let inkGroup = null;
+let recognitionTimer;
+let pendingRead = null;
 let handwritingWorker = null;
 let handwritingJob = null;
 let nextHandwritingId = 0;
-let recognitionWasPinching = false;
 
 // Audio icons
 const iconAudioOn = document.getElementById('iconAudioOn');
@@ -504,6 +498,7 @@ function renderGrid() {
 // Viewport Resizing
 // =========================================================
 function resizeCanvases() {
+  resetRecognition();
   const w = window.innerWidth;
   const h = window.innerHeight;
 
@@ -559,6 +554,7 @@ function pushUndoState() {
 }
 
 function undo() {
+  resetRecognition();
   if (STATE.undoStack.length === 0) {
     showToast('Nothing to undo', '⚠️');
     return;
@@ -572,6 +568,7 @@ function undo() {
 }
 
 function redo() {
+  resetRecognition();
   if (STATE.redoStack.length === 0) {
     showToast('Nothing to redo', '⚠️');
     return;
@@ -585,6 +582,7 @@ function redo() {
 }
 
 function clearCanvas() {
+  resetRecognition();
   pushUndoState();
   drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
   STATE.laserPoints = [];
@@ -598,6 +596,7 @@ function clearCanvas() {
 // Drawing Mechanics & Bézier Spline Interpolation
 // =========================================================
 function drawSmoothStrokeSegment(points, color, size, isHighlighter, isNeon) {
+  if (points.length === 2) beginInk();
   if (points.length < 2) return;
   drawCtx.save();
   drawCtx.lineCap = 'round';
@@ -651,6 +650,7 @@ function drawSmoothStrokeSegment(points, color, size, isHighlighter, isNeon) {
 }
 
 function eraseAt(pt, radius) {
+  resetRecognition();
   drawCtx.save();
   drawCtx.globalCompositeOperation = 'destination-out';
   drawCtx.beginPath();
@@ -726,135 +726,163 @@ function renderShape(ctx, start, end, tool, color, size, isPreview = false) {
   ctx.restore();
 }
 
-function finishStroke(allowRecognition = true) {
-  let selection = null;
+function finishStroke() {
   if (STATE.isDrawingShape && STATE.shapeStartPoint && STATE.prevPoint) {
-    if (STATE.tool === 'recognize') {
-      if (allowRecognition) selection = [STATE.shapeStartPoint, STATE.prevPoint];
-    } else {
-      pushUndoState();
-      renderShape(drawCtx, STATE.shapeStartPoint, STATE.prevPoint, STATE.tool, STATE.color, STATE.size, false);
-      playSound('click');
-    }
+    resetRecognition();
+    pushUndoState();
+    renderShape(drawCtx, STATE.shapeStartPoint, STATE.prevPoint, STATE.tool, STATE.color, STATE.size, false);
+    playSound('click');
   }
-
+  if (autoFix && STATE.tool === 'pen' && STATE.currentStrokePoints.length > 1) {
+    queueStroke(STATE.currentStrokePoints);
+  }
   STATE.isDrawingShape = false;
   STATE.shapeStartPoint = null;
   STATE.prevPoint = null;
   STATE.currentStrokePoints = [];
   STATE.strokeInProgress = false;
-  if (selection) openRecognition(...selection);
 }
 
-function openRecognition(start, end) {
-  const left = Math.max(0, Math.floor(Math.min(start.x, end.x)));
-  const top = Math.max(0, Math.floor(Math.min(start.y, end.y)));
-  const right = Math.min(drawingCanvas.width, Math.ceil(Math.max(start.x, end.x)));
-  const bottom = Math.min(drawingCanvas.height, Math.ceil(Math.max(start.y, end.y)));
-  if (right - left < 10 || bottom - top < 10 || recognitionDialog.open) return;
+const fixButton = document.getElementById('btnRecognize');
+fixButton.addEventListener('click', () => {
+  resetRecognition();
+  autoFix = !autoFix;
+  fixButton.setAttribute('aria-pressed', String(autoFix));
+  fixButton.classList.toggle('active', autoFix);
+});
 
-  const ink = InkRecognition.extractInk(drawCtx.getImageData(left, top, right - left, bottom - top));
-  if (!ink) {
-    showToast('No ink in that area. Box one shape or word.', '▣');
-    return;
-  }
-  selectedInk = ink;
-  shapeResult.hidden = true;
-  recognizedText.hidden = true;
-  recognizedWord.value = '';
-  readHandwritingButton.disabled = false;
-  readHandwritingButton.textContent = 'Read handwriting';
-  handwritingStatus.hidden = true;
-  handwritingStatus.textContent = '';
-  document.getElementById('btnDetectShape').disabled = false;
-
-  const sample = InkRecognition.handwritingImage(ink);
-  recognitionSample.width = sample.width;
-  recognitionSample.height = sample.height;
-  const context = recognitionSample.getContext('2d');
-  const preview = context.createImageData(sample.width, sample.height);
-  for (let i = 0; i < sample.data.length; i++) {
-    const pixel = i * 4;
-    preview.data[pixel] = preview.data[pixel + 1] = preview.data[pixel + 2] = sample.data[i];
-    preview.data[pixel + 3] = 255;
-  }
-  context.putImageData(preview, 0, 0);
-
-  resetDwell();
-  recognitionDialog.showModal();
-  recognitionDialog.append(virtualCursor);
+function beginInk() {
+  clearTimeout(recognitionTimer);
+  pendingRead = null;
+  if (handwritingJob) handwritingJob.obsolete = true;
 }
 
-function stopHandwriting() {
-  clearTimeout(handwritingJob?.timer);
-  handwritingJob = null;
-  handwritingWorker?.terminate();
-  handwritingWorker = null;
-  readHandwritingButton.disabled = false;
+function resetRecognition() {
+  beginInk();
+  inkGroup = null;
+}
+
+// Keep the snapshot from before the first letter, even across multiple pen lifts.
+function queueStroke(points) {
+  const pad = STATE.size / 2 + 2;
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  for (const { x, y } of points) {
+    left = Math.min(left, Math.floor(x - pad));
+    right = Math.max(right, Math.ceil(x + pad));
+    top = Math.min(top, Math.floor(y - pad));
+    bottom = Math.max(bottom, Math.ceil(y + pad));
+  }
+  const prev = inkGroup;
+  let before = STATE.undoStack.at(-1);
+  if (prev && prev.color === STATE.color && prev.size === STATE.size &&
+      left <= prev.right + 64 && right >= prev.left - 64 &&
+      top <= prev.bottom + 30 && bottom >= prev.top - 30) {
+    left = Math.min(prev.left, left);
+    right = Math.max(prev.right, right);
+    top = Math.min(prev.top, top);
+    bottom = Math.max(prev.bottom, bottom);
+    before = prev.before;
+  }
+  inkGroup = { left, top, right, bottom, before, color: STATE.color, size: STATE.size };
+  recognitionTimer = setTimeout(correctInk, 1400);
+}
+
+function correctInk() {
+  const group = inkGroup;
+  inkGroup = null;
+  if (!group?.before || group.before.width !== drawingCanvas.width || group.before.height !== drawingCanvas.height) return;
+  const left = Math.max(0, group.left);
+  const top = Math.max(0, group.top);
+  const width = Math.min(drawingCanvas.width, group.right) - left;
+  const height = Math.min(drawingCanvas.height, group.bottom) - top;
+  if (Math.min(width, height) < 1 || Math.max(width, height) < 26) return;
+
+  // Isolate just the newly drawn pixels. Older ink inside a loop must survive.
+  const pixels = drawCtx.getImageData(left, top, width, height);
+  const current = new Uint32Array(pixels.data.buffer);
+  const prior = new Uint32Array(group.before.data.buffer);
+  for (let y = 0; y < height; y++) {
+    const row = (top + y) * group.before.width + left;
+    for (let x = 0; x < width; x++) {
+      const i = y * width + x;
+      if (current[i] === prior[row + x]) current[i] = 0;
+    }
+  }
+  const ink = InkRecognition.extractInk(pixels);
+  if (!ink || Math.max(ink.width, ink.height) < 26) return;
+  const box = { ...group, x: left + ink.left, y: top + ink.top, w: ink.width, h: ink.height };
+  const shape = InkRecognition.fitShape(ink);
+  if (shape) return replaceInk(box, shape);
+  if (location.protocol === 'file:' || ink.width < ink.height * 0.85) return;
+  const request = { ink, box };
+  if (handwritingJob) pendingRead = request;
+  else startHandwriting(request);
+}
+
+function replaceInk({ before, color, size, x, y, w, h }, shape, word) {
+  pushUndoState();
+  drawCtx.putImageData(before, 0, 0, x, y, w, h);
+  drawCtx.save();
+  drawCtx.translate(x + w / 2, y + h / 2);
+  drawCtx.strokeStyle = drawCtx.fillStyle = color;
+  drawCtx.lineWidth = size;
+  drawCtx.lineJoin = drawCtx.lineCap = 'round';
+  const a = Math.max(0, (w - size) / 2);
+  const b = Math.max(0, (h - size) / 2);
+  drawCtx.beginPath();
+  if (word) {
+    drawCtx.font = '600 ' + h + 'px Arial, sans-serif';
+    drawCtx.textAlign = 'center';
+    const metrics = drawCtx.measureText(word);
+    const scale = Math.min(w / metrics.width, h / (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent));
+    drawCtx.scale(scale, scale);
+    drawCtx.fillText(word, 0, (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2);
+  } else if (shape.name === 'Circle or oval') {
+    if (Math.max(a,b) <= 1.45 * Math.min(a,b)) drawCtx.arc(0, 0, Math.min(a,b), 0, 2 * Math.PI);
+    else drawCtx.ellipse(0, 0, a, b, 0, 0, 2 * Math.PI);
+  } else if (shape.name === 'Line') {
+    const dy = shape.descending ? -b : b;
+    drawCtx.moveTo(-a, -dy);
+    drawCtx.lineTo(a, dy);
+  } else if (shape.name === 'Rectangle') {
+    drawCtx.rect(-a, -b, a * 2, b * 2);
+  } else {
+    for (const [u, v] of shape.corners) drawCtx.lineTo((2*u-1)*a, (2*v-1)*b);
+    drawCtx.closePath();
+  }
+  if (!word) drawCtx.stroke();
+  drawCtx.restore();
 }
 
 function handleHandwritingResult({ id, status, text, failed, stage }) {
-  if (!handwritingJob || id !== handwritingJob.id) return;
-  clearTimeout(handwritingJob.timer);
-  if (!recognitionDialog.open || handwritingJob.ink !== selectedInk) {
-    stopHandwriting();
-    return;
-  }
+  const job = handwritingJob;
+  if (!job || id !== job.id) return;
+  clearTimeout(job.timer);
   if (status) {
-    handwritingStatus.textContent = status;
-    // Only time out a stalled worker. Slow downloads keep extending the deadline.
-    handwritingJob.timer = setTimeout(() => {
-      handleHandwritingResult({ id, failed: true, stage: 'timeout' });
-    }, 75000);
-    return;
-  }
-
-  if (failed) {
-    const retry = !handwritingJob.backup && stage !== 'reading' && stage !== 'worker';
-    stopHandwriting();
-    if (retry) {
-      startHandwriting(true);
-      return;
-    }
-    readHandwritingButton.textContent = 'Retry handwriting';
-    const reason = {
-      timeout: 'The reader stopped responding. Check your connection and retry.',
-      worker: 'The browser could not start the reader. Reload the page and try again.',
-      reading: 'The reader could not process this selection. Try a shorter line.',
-      loading: 'The model could not load. Check your connection or try another network, then retry.',
-    };
-    handwritingStatus.textContent = reason[stage] || reason.loading;
+    job.timer = setTimeout(() => handleHandwritingResult({ id, failed: true }), 75000);
     return;
   }
 
   handwritingJob = null;
-  readHandwritingButton.disabled = false;
-  if (!text) {
-    handwritingStatus.textContent = 'No readable text found. Select one clearly written word or line.';
-  } else {
-    handwritingStatus.textContent = 'Check the result against your writing. You can edit it below.';
-    recognizedWord.value = text;
-    recognizedText.hidden = false;
+  if (failed) {
+    handwritingWorker?.terminate();
+    handwritingWorker = null;
+    if (!job.obsolete && !job.backup && stage !== 'reading') return startHandwriting(job.request, true);
+  }
+  if (!job.obsolete && !failed && text && /[a-z0-9]{2}/i.test(text) && text.length <= 48) {
+    replaceInk(job.request.box, null, text);
+  }
+  if (pendingRead) {
+    const next = pendingRead;
+    pendingRead = null;
+    startHandwriting(next);
   }
 }
 
-function readSelectedHandwriting() {
-  if (!selectedInk || handwritingJob) return;
-  handwritingStatus.hidden = false;
-  if (location.protocol === 'file:') {
-    handwritingStatus.textContent = 'Open the app through its local server to read handwriting.';
-    return;
-  }
-  startHandwriting(false);
-}
-
-function startHandwriting(backup) {
+function startHandwriting(request, backup = false) {
   const id = ++nextHandwritingId;
-  handwritingJob = { id, ink: selectedInk, backup };
-  readHandwritingButton.disabled = true;
-  readHandwritingButton.textContent = 'Read handwriting';
-  recognizedText.hidden = true;
-  handleHandwritingResult({ id, status: backup ? 'Retrying with the backup reader…' : 'Starting the handwriting reader…' });
+  handwritingJob = { id, request, backup };
+  handleHandwritingResult({ id, status: '…' });
   try {
     if (!handwritingWorker) {
       const worker = new Worker('handwriting-worker.js?v=2', { type: 'module' });
@@ -868,28 +896,12 @@ function startHandwriting(backup) {
       worker.addEventListener('error', onFailure);
       worker.addEventListener('messageerror', onFailure);
     }
-    const image = InkRecognition.handwritingImage(selectedInk);
+    const image = InkRecognition.handwritingImage(request.ink);
     handwritingWorker.postMessage({ id, image, backup }, [image.data.buffer]);
   } catch {
     handleHandwritingResult({ id, failed: true, stage: 'worker' });
   }
 }
-
-document.getElementById('btnDetectShape').addEventListener('click', (event) => {
-  if (!selectedInk) return;
-  const shape = InkRecognition.detectShape(selectedInk);
-  shapeResult.textContent = shape ? 'Detected shape: ' + shape : 'No clear shape found. Box one outline with a little space around it.';
-  shapeResult.hidden = false;
-  event.currentTarget.disabled = true;
-});
-readHandwritingButton.addEventListener('click', readSelectedHandwriting);
-document.getElementById('btnCloseRecognition').addEventListener('click', () => recognitionDialog.close());
-recognitionDialog.addEventListener('close', () => {
-  if (handwritingJob) stopHandwriting();
-  selectedInk = null;
-  document.getElementById('canvasViewport').append(virtualCursor);
-  resetDwell();
-});
 
 function togglePinchDraw() {
   STATE.pinchToDraw = !STATE.pinchToDraw;
@@ -1021,27 +1033,6 @@ function checkToolbarHover(cursorPt, isPinching) {
   return targetBtn;
 }
 
-function checkRecognitionHover(point, gesture, pinchStarted) {
-  const target = document.elementFromPoint(point.x, point.y)?.closest('button');
-  if (!recognitionDialog.contains(target) || !['SELECT', 'PINCH'].includes(gesture)) {
-    resetDwell();
-    return;
-  }
-
-  const now = performance.now();
-  if (STATE.hoveredElement !== target) {
-    resetDwell();
-    STATE.hoveredElement = target;
-    STATE.hoverStartTime = now;
-  }
-  if (target.disabled || STATE.dwellProgress === 1) return;
-  if (gesture === 'PINCH') STATE.hoverStartTime = now;
-
-  STATE.dwellProgress = pinchStarted ? 1 : Math.min(1, (now - STATE.hoverStartTime) / CONFIG.dwellTimeMs);
-  dwellFillCircle.style.strokeDashoffset = String(2 * Math.PI * 20 * (1 - STATE.dwellProgress));
-  if (STATE.dwellProgress === 1) triggerButtonAction(target);
-}
-
 function resetDwell() {
   STATE.hoveredElement = null;
   STATE.hoverStartTime = null;
@@ -1064,11 +1055,10 @@ document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
     if (!btn.dataset.tool) return;
     document.querySelectorAll('.tool-btn[data-tool]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    finishStroke(false);
+    finishStroke();
     STATE.tool = btn.dataset.tool;
     playSound('click');
-    if (STATE.tool === 'recognize') showToast('Drag a box around one word or shape.', '▣');
-    else showToast(`Tool: ${btn.dataset.tool.toUpperCase()}`, '🎨');
+    showToast(`Tool: ${btn.dataset.tool.toUpperCase()}`, '🎨');
     updateHud();
     updateCapsule();
   });
@@ -1367,11 +1357,7 @@ function mainVfxLoop() {
 
   // 1. Ghost shape drag preview (if drawing shape)
   if (STATE.isDrawingShape && STATE.shapeStartPoint && STATE.prevPoint) {
-    if (STATE.tool === 'recognize') {
-      renderShape(previewCtx, STATE.shapeStartPoint, STATE.prevPoint, 'rectangle', '#63aefc', 2, true);
-    } else {
-      renderShape(previewCtx, STATE.shapeStartPoint, STATE.prevPoint, STATE.tool, STATE.color, STATE.size, true);
-    }
+    renderShape(previewCtx, STATE.shapeStartPoint, STATE.prevPoint, STATE.tool, STATE.color, STATE.size, true);
   }
 
   // 2. Laser Wand decaying trails
@@ -1421,9 +1407,8 @@ function onHandResults(results) {
 
   if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
     virtualCursor.classList.remove('visible');
-    recognitionWasPinching = true;
-    if (recognitionDialog.open || STATE.tool === 'recognize') resetDwell();
-    if (!isMouseDown) finishStroke(false);
+    resetDwell();
+    if (!isMouseDown) finishStroke();
     STATE.currentGesture = 'NONE';
     updateBiometricHUD([false, false, false, false, false]);
     updateHud();
@@ -1440,8 +1425,6 @@ function onHandResults(results) {
 
   // Classify Gesture
   const gesture = classifyGestures(lms);
-  const recognitionPinchStarted = gesture === 'PINCH' && !recognitionWasPinching;
-  recognitionWasPinching = gesture === 'PINCH';
   STATE.currentGesture = gesture;
   updateHud();
 
@@ -1454,7 +1437,7 @@ function onHandResults(results) {
   virtualCursor.classList.add('visible');
 
   // Reticle Eraser Ring
-  virtualCursor.classList.toggle('eraser-mode', STATE.tool !== 'recognize' && (gesture === 'ERASER' || STATE.tool === 'eraser'));
+  virtualCursor.classList.toggle('eraser-mode', (gesture === 'ERASER' || STATE.tool === 'eraser'));
 
   const badgeMap = {
     DRAW: '✍️',
@@ -1467,29 +1450,12 @@ function onHandResults(results) {
   cursorBadge.textContent = badgeMap[gesture] || '✋';
 
   // 3. Test Toolbar Interaction
-  if (recognitionDialog.open) {
-    checkRecognitionHover(smoothed, gesture, recognitionPinchStarted);
-    return;
-  }
   if (isMouseDown) return;
 
   const hovered = checkToolbarHover(smoothed, gesture === 'PINCH');
   const inToolbarArea = smoothed.y < 95;
   if (inToolbarArea || hovered) {
-    finishStroke(false);
-    return;
-  }
-
-  if (STATE.tool === 'recognize') {
-    if (gesture === 'DRAW' || (STATE.pinchToDraw && gesture === 'PINCH')) {
-      if (!STATE.isDrawingShape) {
-        STATE.shapeStartPoint = smoothed;
-        STATE.isDrawingShape = true;
-      }
-      STATE.prevPoint = smoothed;
-    } else {
-      finishStroke();
-    }
+    finishStroke();
     return;
   }
 
@@ -1582,7 +1548,6 @@ function onHandResults(results) {
 // Keyboard Hotkeys Engine
 // =========================================================
 window.addEventListener('keydown', (e) => {
-  if (recognitionDialog.open) return;
   // If dialog is open and Escape pressed, close it
   if (e.key === 'Escape' && guideModalBackdrop.classList.contains('open')) {
     guideModalBackdrop.classList.remove('open');
@@ -1651,18 +1616,12 @@ window.addEventListener('keydown', (e) => {
 // =========================================================
 let isMouseDown = false;
 window.addEventListener('mousedown', (e) => {
-  if (recognitionDialog.open || e.clientY < 95 || e.target.closest('.toolbar-wrapper, .status-hud, .pip-container, .guide-modal')) return;
+  if (e.clientY < 95 || e.target.closest('.toolbar-wrapper, .status-hud, .pip-container, .guide-modal')) return;
   isMouseDown = true;
   initAudio();
   const pt = { x: e.clientX, y: e.clientY };
   STATE.mousePoint = pt;
   STATE.prevPoint = pt;
-
-  if (STATE.tool === 'recognize') {
-    STATE.shapeStartPoint = pt;
-    STATE.isDrawingShape = true;
-    return;
-  }
 
   if (STATE.tool === 'laser') {
     STATE.laserPoints.push({ x: pt.x, y: pt.y, time: performance.now() });
@@ -1733,7 +1692,6 @@ window.addEventListener('mousemove', (e) => {
 window.addEventListener('mouseup', (event) => {
   if (isMouseDown) {
     isMouseDown = false;
-    if (STATE.tool === 'recognize') STATE.prevPoint = { x: event.clientX, y: event.clientY };
     finishStroke();
   }
 });
