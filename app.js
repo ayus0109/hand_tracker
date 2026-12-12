@@ -762,9 +762,10 @@ function openRecognition(start, end) {
   shapeResult.hidden = true;
   recognizedText.hidden = true;
   recognizedWord.value = '';
-  readHandwritingButton.disabled = Boolean(handwritingJob);
-  handwritingStatus.hidden = !handwritingJob;
-  handwritingStatus.textContent = handwritingJob ? 'Finishing the previous handwriting request…' : '';
+  readHandwritingButton.disabled = false;
+  readHandwritingButton.textContent = 'Read handwriting';
+  handwritingStatus.hidden = true;
+  handwritingStatus.textContent = '';
   document.getElementById('btnDetectShape').disabled = false;
 
   const sample = InkRecognition.handwritingImage(ink);
@@ -784,21 +785,51 @@ function openRecognition(start, end) {
   recognitionDialog.append(virtualCursor);
 }
 
-function handleHandwritingResult({ id, status, text, failed }) {
+function stopHandwriting() {
+  clearTimeout(handwritingJob?.timer);
+  handwritingJob = null;
+  handwritingWorker?.terminate();
+  handwritingWorker = null;
+  readHandwritingButton.disabled = false;
+}
+
+function handleHandwritingResult({ id, status, text, failed, stage }) {
   if (!handwritingJob || id !== handwritingJob.id) return;
-  const current = recognitionDialog.open && handwritingJob.ink === selectedInk;
+  clearTimeout(handwritingJob.timer);
+  if (!recognitionDialog.open || handwritingJob.ink !== selectedInk) {
+    stopHandwriting();
+    return;
+  }
   if (status) {
-    if (current) handwritingStatus.textContent = status;
+    handwritingStatus.textContent = status;
+    // Only time out a stalled worker. Slow downloads keep extending the deadline.
+    handwritingJob.timer = setTimeout(() => {
+      handleHandwritingResult({ id, failed: true, stage: 'timeout' });
+    }, 75000);
+    return;
+  }
+
+  if (failed) {
+    const retry = !handwritingJob.backup && stage !== 'reading' && stage !== 'worker';
+    stopHandwriting();
+    if (retry) {
+      startHandwriting(true);
+      return;
+    }
+    readHandwritingButton.textContent = 'Retry handwriting';
+    const reason = {
+      timeout: 'The reader stopped responding. Check your connection and retry.',
+      worker: 'The browser could not start the reader. Reload the page and try again.',
+      reading: 'The reader could not process this selection. Try a shorter line.',
+      loading: 'The model could not load. Check your connection or try another network, then retry.',
+    };
+    handwritingStatus.textContent = reason[stage] || reason.loading;
     return;
   }
 
   handwritingJob = null;
   readHandwritingButton.disabled = false;
-  handwritingStatus.hidden = !current;
-  if (!current) return;
-  if (failed) {
-    handwritingStatus.textContent = 'Could not load or run the handwriting reader. Check your connection and try again.';
-  } else if (!text) {
+  if (!text) {
     handwritingStatus.textContent = 'No readable text found. Select one clearly written word or line.';
   } else {
     handwritingStatus.textContent = 'Check the result against your writing. You can edit it below.';
@@ -814,24 +845,33 @@ function readSelectedHandwriting() {
     handwritingStatus.textContent = 'Open the app through its local server to read handwriting.';
     return;
   }
-  handwritingJob = { id: ++nextHandwritingId, ink: selectedInk };
+  startHandwriting(false);
+}
+
+function startHandwriting(backup) {
+  const id = ++nextHandwritingId;
+  handwritingJob = { id, ink: selectedInk, backup };
   readHandwritingButton.disabled = true;
+  readHandwritingButton.textContent = 'Read handwriting';
   recognizedText.hidden = true;
-  handwritingStatus.textContent = 'Starting the handwriting reader…';
+  handleHandwritingResult({ id, status: backup ? 'Retrying with the backup reader…' : 'Starting the handwriting reader…' });
   try {
     if (!handwritingWorker) {
-      handwritingWorker = new Worker('handwriting-worker.js', { type: 'module' });
-      handwritingWorker.addEventListener('message', ({ data }) => handleHandwritingResult(data));
-      handwritingWorker.addEventListener('error', () => {
-        handwritingWorker.terminate();
-        handwritingWorker = null;
-        handleHandwritingResult({ id: handwritingJob?.id, failed: true });
-      });
+      const worker = new Worker('handwriting-worker.js?v=2', { type: 'module' });
+      handwritingWorker = worker;
+      worker.addEventListener('message', ({ data }) => handleHandwritingResult(data));
+      const onFailure = () => {
+        if (worker === handwritingWorker) {
+          handleHandwritingResult({ id: handwritingJob?.id, failed: true, stage: 'worker' });
+        }
+      };
+      worker.addEventListener('error', onFailure);
+      worker.addEventListener('messageerror', onFailure);
     }
     const image = InkRecognition.handwritingImage(selectedInk);
-    handwritingWorker.postMessage({ id: handwritingJob.id, image }, [image.data.buffer]);
+    handwritingWorker.postMessage({ id, image, backup }, [image.data.buffer]);
   } catch {
-    handleHandwritingResult({ id: handwritingJob.id, failed: true });
+    handleHandwritingResult({ id, failed: true, stage: 'worker' });
   }
 }
 
@@ -845,6 +885,7 @@ document.getElementById('btnDetectShape').addEventListener('click', (event) => {
 readHandwritingButton.addEventListener('click', readSelectedHandwriting);
 document.getElementById('btnCloseRecognition').addEventListener('click', () => recognitionDialog.close());
 recognitionDialog.addEventListener('close', () => {
+  if (handwritingJob) stopHandwriting();
   selectedInk = null;
   document.getElementById('canvasViewport').append(virtualCursor);
   resetDwell();
@@ -1382,7 +1423,7 @@ function onHandResults(results) {
     virtualCursor.classList.remove('visible');
     recognitionWasPinching = true;
     if (recognitionDialog.open || STATE.tool === 'recognize') resetDwell();
-    if (!(isMouseDown && STATE.tool === 'recognize')) finishStroke(false);
+    if (!isMouseDown) finishStroke(false);
     STATE.currentGesture = 'NONE';
     updateBiometricHUD([false, false, false, false, false]);
     updateHud();
@@ -1430,7 +1471,7 @@ function onHandResults(results) {
     checkRecognitionHover(smoothed, gesture, recognitionPinchStarted);
     return;
   }
-  if (isMouseDown && STATE.tool === 'recognize') return;
+  if (isMouseDown) return;
 
   const hovered = checkToolbarHover(smoothed, gesture === 'PINCH');
   const inToolbarArea = smoothed.y < 95;

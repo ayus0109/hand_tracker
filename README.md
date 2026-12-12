@@ -122,7 +122,9 @@ AirScribe is also built as a modern, high-performance **Web Application** inside
 2. Choose **Recognize ink** in the toolbar or press **B**, then drag a box around the ink you want to check. Use the mouse or your drawing gesture.
 3. Choose **Identify shape** or **Read handwriting**. You can edit and copy the recognized text. The original ink stays on the board.
 
-Shape recognition checks for lines, triangles, rectangles (including squares), and circles or ovals. It uses the selected ink's geometry and can work without the model download. Handwriting uses the [TrOCR handwritten model](https://huggingface.co/Xenova/trocr-small-handwritten) in a browser worker. The first read downloads about 64 MB of model weights. Recognition runs on the device and takes only the selected ink, with no webcam image or grid. Open the whiteboard through its local server or a hosted page for handwriting recognition.
+Shape recognition checks for lines, triangles, rectangles (including squares), and circles or ovals. It works without a download. Handwriting uses [TrOCR](https://huggingface.co/Xenova/trocr-small-handwritten) in a browser worker. Only selected ink is processed, entirely on the device. The first read loads about 68 MB of model files plus 23 MB for the runtime. Closing the dialog cancels a pending read. If loading fails or stalls, the reader retries once and then offers **Retry handwriting**.
+
+Serve the app over HTTP or HTTPS. To host the reader on the same site, run `python prepare_handwriting.py` before publishing `web/`. The script verifies the files against pinned SHA-256 hashes and skips existing verified downloads. The Render blueprint uses this build command. For a manually configured Render static site, set the build command to `python3 prepare_handwriting.py` and the publish directory to `web`. Without the bundle the browser loads the runtime and model from external hosts.
 
 Run the ink preprocessing and shape checks with `node --test test_ink_recognition.js`.
 

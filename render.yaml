@@ -6,7 +6,7 @@ services:
   - type: web
     name: airscribe-whiteboard
     runtime: static
-    buildCommand: ""
+    buildCommand: python3 prepare_handwriting.py
     staticPublishPath: ./web
     routes:
       - type: rewrite
