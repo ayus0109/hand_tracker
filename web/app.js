@@ -1,4 +1,9 @@
-// AirScribe | Hand and pointer input share a single canvas and undo history.
+/**
+ * AirScribe 2.0 — Interactive AI Gesture Virtual Whiteboard
+ * Next-generation touchless computer vision engine with MediaPipe Hands,
+ * Bézier spline ink smoothing, live VFX particle engine, laser wand trails,
+ * 5-finger telemetry sensors, and tactile Web Audio feedback.
+ */
 
 // =========================================================
 // Configuration & Application State
@@ -13,12 +18,12 @@ const CONFIG = {
 
 const STATE = {
   tool: 'pen', // 'pen', 'highlighter', 'eraser', 'line', 'rectangle', 'circle', 'arrow', 'laser', 'spotlight'
-  color: '#365CF5',
+  color: '#3B5BFD', // Royal Indigo default
   size: 8,
   eraserRadius: 36,
-  canvasMode: 'whiteboard', // 'camera', 'whiteboard', 'blackboard', 'blueprint'
-  gridMode: 'dots',     // 'none', 'dots', 'graph', 'blueprint'
-  soundEnabled: localStorage.getItem('airscribe_audio') === 'true',
+  canvasMode: 'camera', // 'camera', 'whiteboard', 'blackboard', 'blueprint'
+  gridMode: 'none',     // 'none', 'dots', 'graph', 'blueprint'
+  soundEnabled: localStorage.getItem('airscribe_audio') !== 'false',
 
   // Coordinate smoothing & path tracking
   rawIndexTip: null,
@@ -75,15 +80,16 @@ const particleCtx = particleCanvas.getContext('2d');
 const pipCtx = pipCanvas.getContext('2d');
 
 const virtualCursor = document.getElementById('virtualCursor');
+const cursorDot = document.getElementById('cursorDot');
+const cursorGlow = document.getElementById('cursorGlow');
+const cursorBadge = document.getElementById('cursorBadge');
+const cursorEraserRing = document.getElementById('cursorEraserRing');
 const dwellFillCircle = document.getElementById('dwellFillCircle');
 
-const welcome = document.getElementById('welcome');
-const boardName = document.getElementById('boardName');
-const camera = document.getElementById('camera');
-const startCamera = document.getElementById('startCamera');
-const pipBody = document.getElementById('pipBody');
 const toolbarWrapper = document.getElementById('toolbarWrapper');
+const collapsedCapsule = document.getElementById('collapsedCapsule');
 const capsuleToolLabel = document.getElementById('capsuleToolLabel');
+const capsuleColorDot = document.getElementById('capsuleColorDot');
 const sizePreviewDot = document.getElementById('sizePreviewDot');
 const customColorInput = document.getElementById('customColorInput');
 
@@ -93,6 +99,7 @@ const hudTool = document.getElementById('hudTool');
 const hudFps = document.getElementById('hudFps');
 const toastBanner = document.getElementById('toastBanner');
 const toastMessage = document.getElementById('toastMessage');
+const toastIcon = document.getElementById('toastIcon');
 const pipContainer = document.getElementById('pipContainer');
 const themeModeLabel = document.getElementById('themeModeLabel');
 
@@ -208,7 +215,6 @@ function updateAudioUI() {
     iconAudioOn.classList.add('hidden');
     iconAudioMuted.classList.remove('hidden');
   }
-  document.getElementById('btnToggleAudio').setAttribute('aria-pressed',String(STATE.soundEnabled));
   localStorage.setItem('airscribe_audio', STATE.soundEnabled ? 'true' : 'false');
 }
 
@@ -405,13 +411,13 @@ function renderGrid() {
   gridCtx.save();
 
   if (STATE.gridMode === 'dots') {
-    // Notebook dot grid
-    const step = 26;
-    gridCtx.fillStyle = STATE.canvasMode === 'whiteboard' ? 'rgba(54,72,120,0.19)' : 'rgba(0, 240, 255, 0.22)';
+    // Subtle cyber dots
+    const step = 36;
+    gridCtx.fillStyle = STATE.canvasMode === 'whiteboard' ? 'rgba(0,0,0,0.18)' : 'rgba(0, 240, 255, 0.22)';
     for (let x = step / 2; x < w; x += step) {
       for (let y = step / 2; y < h; y += step) {
         gridCtx.beginPath();
-        gridCtx.arc(x, y, 0.95, 0, Math.PI * 2);
+        gridCtx.arc(x, y, 1.4, 0, Math.PI * 2);
         gridCtx.fill();
       }
     }
@@ -431,11 +437,11 @@ function renderGrid() {
     }
     gridCtx.stroke();
   } else if (STATE.gridMode === 'blueprint') {
-    // Blueprint grid with major/minor lines
+    // Futuristic cyber blueprint grid with major/minor lines
     const minorStep = 24;
     const majorStep = minorStep * 4;
 
-    gridCtx.strokeStyle = 'rgba(90, 145, 218, 0.16)';
+    gridCtx.strokeStyle = 'rgba(0, 240, 255, 0.06)';
     gridCtx.lineWidth = 1;
     gridCtx.beginPath();
     for (let x = 0; x < w; x += minorStep) {
@@ -448,7 +454,7 @@ function renderGrid() {
     }
     gridCtx.stroke();
 
-    gridCtx.strokeStyle = 'rgba(90, 145, 218, 0.32)';
+    gridCtx.strokeStyle = 'rgba(0, 240, 255, 0.18)';
     gridCtx.lineWidth = 1.5;
     gridCtx.beginPath();
     for (let x = 0; x < w; x += majorStep) {
@@ -502,8 +508,9 @@ resizeCanvases();
 // Toast Notification Engine
 // =========================================================
 let toastTimeout = null;
-function showToast(msg, duration = 2000) {
+function showToast(msg, icon = '✨', duration = 2400) {
   toastMessage.textContent = msg;
+  toastIcon.textContent = icon;
   toastBanner.classList.add('show');
   if (toastTimeout) clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => {
@@ -515,7 +522,6 @@ function showToast(msg, duration = 2000) {
 // History Stack (Undo & Redo)
 // =========================================================
 function pushUndoState() {
-  welcome.hidden = true;
   if (STATE.undoStack.length >= CONFIG.maxHistoryStates) {
     STATE.undoStack.shift();
   }
@@ -527,7 +533,7 @@ function pushUndoState() {
 function undo() {
   resetRecognition();
   if (STATE.undoStack.length === 0) {
-    showToast('Nothing to undo');
+    showToast('Nothing to undo', '⚠️');
     return;
   }
   const currData = drawCtx.getImageData(0, 0, drawingCanvas.width, drawingCanvas.height);
@@ -535,13 +541,13 @@ function undo() {
   const prevData = STATE.undoStack.pop();
   drawCtx.putImageData(prevData, 0, 0);
   playSound('click');
-  showToast('Undone');
+  showToast('Undo Stroke', '↩️');
 }
 
 function redo() {
   resetRecognition();
   if (STATE.redoStack.length === 0) {
-    showToast('Nothing to redo');
+    showToast('Nothing to redo', '⚠️');
     return;
   }
   const currData = drawCtx.getImageData(0, 0, drawingCanvas.width, drawingCanvas.height);
@@ -549,12 +555,11 @@ function redo() {
   const nextData = STATE.redoStack.pop();
   drawCtx.putImageData(nextData, 0, 0);
   playSound('click');
-  showToast('Redone');
+  showToast('Redo Stroke', '↪️');
 }
 
 function clearCanvas() {
   resetRecognition();
-  welcome.hidden = true;
   pushUndoState();
   isMouseDown = false;
   resetStroke();
@@ -565,7 +570,7 @@ function clearCanvas() {
   previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
   particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
   playSound('clear');
-  showToast('Board cleared · Ctrl+Z to undo');
+  showToast('Canvas Cleared (Undo with Ctrl+Z)', '🧹');
 }
 
 // =========================================================
@@ -636,7 +641,10 @@ function eraseAt(pt, radius) {
   drawCtx.fill();
   drawCtx.restore();
 
-
+  // Sparkle erasure smoke
+  if (Math.random() < 0.4) {
+    spawnParticles(pt.x, pt.y, 2, 'rgba(255, 51, 102, 0.7)', 1.5);
+  }
 }
 
 function renderShape(ctx, start, end, tool, color, size, isPreview = false) {
@@ -959,15 +967,14 @@ function startHandwriting(request, backup = false) {
 
 function togglePinchDraw() {
   STATE.pinchToDraw = !STATE.pinchToDraw;
-  document.getElementById('pinch').setAttribute('aria-pressed',String(STATE.pinchToDraw));
   playSound('click');
-  showToast(`Pinch-to-Draw: ${STATE.pinchToDraw ? 'ON' : 'OFF'}`);
+  showToast(`Pinch-to-Draw: ${STATE.pinchToDraw ? 'ON' : 'OFF'}`, '🤏');
   updateHud();
 }
 
 
 // =========================================================
-// Fingertip stabilization
+// Adaptive Landmark Smoothing (EMA)
 // =========================================================
 function smoothPoint(rawPoint) {
   STATE.smoothIndexTip = stabilizeTip(STATE.smoothIndexTip, rawPoint, innerWidth, innerHeight);
@@ -1049,7 +1056,7 @@ function checkToolbarHover(cursorPt, isPinching) {
   }
 
   const el = document.elementFromPoint(cursorPt.x, cursorPt.y);
-  const targetBtn = el?.closest('button:not(:disabled), .color-picker-label');
+  const targetBtn = el ? el.closest('.tool-btn, .color-swatch, .size-btn, .action-btn, .color-picker-label') : null;
 
   if (!targetBtn) {
     resetDwell();
@@ -1081,11 +1088,12 @@ function resetDwell() {
   STATE.hoveredElement = null;
   STATE.hoverStartTime = null;
   STATE.dwellProgress = 0;
-  dwellFillCircle.style.strokeDashoffset = '';
+  dwellFillCircle.style.strokeDashoffset = '125.6';
 }
 
 function triggerButtonAction(btn) {
   playSound('pinch');
+  spawnParticles(cursorDot.getBoundingClientRect().left, cursorDot.getBoundingClientRect().top, 6, STATE.color);
   btn.click();
 }
 
@@ -1100,16 +1108,9 @@ document.querySelectorAll('.tool-btn[data-tool]').forEach((btn) => {
     btn.classList.add('active');
     finishStroke();
     STATE.tool = btn.dataset.tool;
-    document.querySelectorAll('[data-tool]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
-    for (const group of ['shapes', 'more']) {
-      const toggle = document.getElementById(group);
-      const selected = btn.closest('.panel')?.id === group + 'Panel';
-      toggle.classList.toggle('active', selected);
-      toggle.title = selected ? btn.title : toggle.getAttribute('aria-label');
-    }
-    if (STATE.tool !== 'pen') welcome.hidden = true;
     playSound('click');
-      updateHud();
+    showToast(`Tool: ${btn.dataset.tool.toUpperCase()}`, '🎨');
+    updateHud();
     updateCapsule();
   });
 });
@@ -1119,20 +1120,25 @@ document.querySelectorAll('.color-swatch').forEach((btn) => {
   btn.addEventListener('click', () => {
     document.querySelectorAll('.color-swatch').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
-    setColor(btn.dataset.color);
+    setColor(btn.dataset.color, btn.dataset.tooltip || 'Color');
   });
 });
 
 // HTML5 Custom Color Picker
 customColorInput.addEventListener('input', (e) => {
   document.querySelectorAll('.color-swatch').forEach((b) => b.classList.remove('active'));
-  setColor(e.target.value);
+  setColor(e.target.value, 'Custom Color');
 });
 
-function setColor(hex) {
+function setColor(hex, label = 'Color') {
   STATE.color = hex;
-  document.documentElement.style.setProperty('--pen', hex);
+  cursorDot.style.background = STATE.color;
+  cursorDot.style.boxShadow = `0 0 14px ${STATE.color}`;
+  cursorGlow.style.background = `radial-gradient(circle, ${STATE.color}77 0%, transparent 70%)`;
+  sizePreviewDot.style.background = STATE.color;
+  capsuleColorDot.style.background = STATE.color;
   playSound('click');
+  showToast(`Color: ${label}`, '🎨');
   updateHud();
 }
 
@@ -1142,11 +1148,11 @@ document.querySelectorAll('.size-btn').forEach((btn) => {
     document.querySelectorAll('.size-btn').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     STATE.size = parseInt(btn.dataset.size, 10);
-    document.getElementById('widthLabel').textContent = STATE.size + ' px';
     sizePreviewDot.style.width = `${Math.min(20, Math.max(4, STATE.size))}px`;
     sizePreviewDot.style.height = `${Math.min(20, Math.max(4, STATE.size))}px`;
     playSound('click');
-      updateHud();
+    showToast(`Brush Size: ${STATE.size}px`, '🖌️');
+    updateHud();
   });
 });
 
@@ -1157,10 +1163,9 @@ document.getElementById('btnClear').addEventListener('click', clearCanvas);
 
 // Background Mode Switcher
 document.getElementById('btnThemeMode').addEventListener('click', () => {
-  const modes = ['whiteboard', 'blackboard', 'blueprint'];
-  if (STATE.cameraActive) modes.push('camera');
+  const modes = ['camera', 'whiteboard', 'blackboard', 'blueprint'];
   const labels = {
-    camera: 'Camera',
+    camera: 'AR Cam',
     whiteboard: 'Whiteboard',
     blackboard: 'Blackboard',
     blueprint: 'Blueprint',
@@ -1170,10 +1175,10 @@ document.getElementById('btnThemeMode').addEventListener('click', () => {
 
   document.body.className = `mode-${STATE.canvasMode}`;
   themeModeLabel.textContent = labels[STATE.canvasMode];
-  pipContainer.hidden = !STATE.cameraActive || STATE.canvasMode === 'camera';
+  pipContainer.style.display = STATE.canvasMode === 'camera' ? 'none' : 'block';
   renderGrid();
   playSound('mode');
-
+  showToast(`Theme: ${labels[STATE.canvasMode]}`, '🌌');
 });
 
 // Grid Toggle
@@ -1181,10 +1186,9 @@ document.getElementById('btnToggleGrid').addEventListener('click', () => {
   const gridCycle = ['none', 'dots', 'graph', 'blueprint'];
   const nextIdx = (gridCycle.indexOf(STATE.gridMode) + 1) % gridCycle.length;
   STATE.gridMode = gridCycle[nextIdx];
-  document.getElementById('gridLabel').textContent = ['No grid', 'Dot grid', 'Graph grid', 'Blueprint grid'][nextIdx];
   renderGrid();
   playSound('click');
-  showToast(`Grid: ${STATE.gridMode.toUpperCase()}`);
+  showToast(`Grid: ${STATE.gridMode.toUpperCase()}`, '📐');
 });
 
 // Sound Toggle
@@ -1192,73 +1196,36 @@ document.getElementById('btnToggleAudio').addEventListener('click', () => {
   STATE.soundEnabled = !STATE.soundEnabled;
   updateAudioUI();
   if (STATE.soundEnabled) playSound('click');
-  showToast(STATE.soundEnabled ? 'Audio FX Enabled' : 'Audio FX Muted');
+  showToast(STATE.soundEnabled ? 'Audio FX Enabled' : 'Audio FX Muted', STATE.soundEnabled ? '🔔' : '🔕');
 });
 updateAudioUI();
 
-const fullscreen = document.getElementById('btnFullscreen');
-fullscreen.hidden = !document.fullscreenEnabled;
-fullscreen.addEventListener('click', async () => {
-  try {
-    if (document.fullscreenElement) await document.exitFullscreen();
-    else await document.documentElement.requestFullscreen();
-  } catch { showToast('Full screen is unavailable'); }
+// Fullscreen
+document.getElementById('btnFullscreen').addEventListener('click', () => {
+  if (!document.fullscreenElement) {
+    document.documentElement.requestFullscreen().catch(() => {});
+    showToast('Fullscreen Mode', '⛶');
+  } else {
+    document.exitFullscreen().catch(() => {});
+    showToast('Exited Fullscreen', '⛶');
+  }
 });
-
-// Keep popovers visible even at the edges of a phone screen.
-let openMenu = null;
-function closeMenu(restoreFocus = false) {
-  if (!openMenu) return;
-  const toggle = openMenu.previousElementSibling;
-  toggle.setAttribute('aria-expanded', 'false');
-  openMenu.hidden = true;
-  openMenu = null;
-  if (restoreFocus) toggle.focus();
-}
-document.querySelectorAll('button[aria-controls]').forEach(toggle => {
-  toggle.addEventListener('click', () => {
-    const panel = document.getElementById(toggle.getAttribute('aria-controls'));
-    const closing = openMenu === panel;
-    closeMenu();
-    if (closing) return;
-    openMenu = panel;
-    toggle.setAttribute('aria-expanded','true');
-    panel.hidden = false;
-    panel.style.transform = '';
-    const rect = panel.getBoundingClientRect();
-    const shift = Math.max(8 - rect.left, Math.min(0, innerWidth - rect.right - 8));
-    panel.style.transform = 'translateX(' + shift + 'px)';
-  });
-});
-document.addEventListener('pointerdown', e => {
-  if (openMenu && !openMenu.parentElement.contains(e.target)) closeMenu();
-}, true);
-document.addEventListener('click', e => {
-  if (!openMenu || e.target.closest('[aria-controls]')) return;
-  if (openMenu.id === 'optionsPanel' && e.target.closest('#optionsPanel button:not(#btnCollapseToolbar)')) return;
-  closeMenu();
-});
-window.addEventListener('resize', () => closeMenu());
-document.getElementById('pinch').addEventListener('click', togglePinchDraw);
-boardName.addEventListener('focus', () => boardName.select());
-boardName.addEventListener('blur', () => {
-  boardName.value = boardName.value.trim() || 'Untitled board';
-});
-function exportName(format) {
-  const title = boardName.value.trim().replace(/[<>:"/\\|?*]/g, '-');
-  return (title || 'Untitled board') + '.' + format;
-}
 
 // Toolbar Minimizer / Collapser
 document.getElementById('btnCollapseToolbar').addEventListener('click', () => {
   toolbarWrapper.classList.add('collapsed');
   playSound('click');
-
+  showToast('Dock Minimized (Click Capsule to Restore)', '📦');
 });
 document.getElementById('btnExpandToolbar').addEventListener('click', () => {
   toolbarWrapper.classList.remove('collapsed');
   playSound('click');
 });
+collapsedCapsule.addEventListener('click', () => {
+  toolbarWrapper.classList.remove('collapsed');
+  playSound('click');
+});
+
 function updateCapsule() {
   capsuleToolLabel.textContent = STATE.tool;
 }
@@ -1268,40 +1235,51 @@ document.getElementById('btnExportPng').addEventListener('click', () => exportIm
 document.getElementById('btnExportPdf').addEventListener('click', () => exportPdf());
 document.getElementById('btnCopyClipboard').addEventListener('click', copyCanvasToClipboard);
 
-// Native dialog keeps keyboard focus inside the guide.
+// Guide Modal Handlers
 btnOpenGuide.addEventListener('click', () => {
-  finishStroke();
-  closeMenu();
-  guideModalBackdrop.showModal();
-  guideModalBackdrop.append(virtualCursor);
+  guideModalBackdrop.classList.add('open');
+  playSound('click');
 });
-guideModalBackdrop.addEventListener('close', () => {
-  document.getElementById('canvasViewport').append(virtualCursor);
-  resetDwell();
+btnCloseGuide.addEventListener('click', () => {
+  guideModalBackdrop.classList.remove('open');
 });
-for (const btn of [btnCloseGuide,btnDismissGuide]) {
-  btn.addEventListener('click', () => guideModalBackdrop.close());
-}
-guideModalBackdrop.addEventListener('click', e => {
-  if (e.target === guideModalBackdrop) guideModalBackdrop.close();
+btnDismissGuide.addEventListener('click', () => {
+  guideModalBackdrop.classList.remove('open');
 });
-document.getElementById('btnPipToggle').addEventListener('click', e => {
-  pipBody.hidden = !pipBody.hidden;
-  e.currentTarget.setAttribute('aria-expanded',String(!pipBody.hidden));
+guideModalBackdrop.addEventListener('click', (e) => {
+  if (e.target === guideModalBackdrop) {
+    guideModalBackdrop.classList.remove('open');
+  }
 });
 
-const gestureLabels = { DRAW:'Drawing', SELECT:'Hover', ERASER:'Erasing', PINCH:'Pinch', FIST:'Paused', NONE:'Waiting' };
+// PiP Toggle
+document.getElementById('btnPipToggle').addEventListener('click', () => {
+  const body = document.getElementById('pipBody');
+  body.style.display = body.style.display === 'none' ? 'block' : 'none';
+  playSound('click');
+});
+
 function updateHud() {
-  const name = {wand:'Fading ink', laser:'Laser pointer'}[STATE.tool] || STATE.tool;
-  const width = STATE.tool === 'eraser' ? STATE.eraserRadius * 2 : STATE.size;
-  const tool = name[0].toUpperCase() + name.slice(1) +
-    (STATE.tool === 'spotlight' ? '' : ' · ' + width + ' px') + (STATE.pinchToDraw ? ' · Pinch' : '');
-  const label = gestureLabels[STATE.currentGesture];
-  if (hudTool.textContent === tool && hudGestureMode.textContent === label) return;
-  hudTool.textContent = tool;
-  hudGestureMode.textContent = label;
-  gestureBadgeDot.style.background = STATE.currentGesture === 'NONE' ? '#878e9e' : '#15956b';
-  document.querySelectorAll('.helper-pill').forEach(pill => {
+  const pinchStr = STATE.pinchToDraw ? ' | PINCH-DRAW' : '';
+  const toolLabel = `${STATE.tool.toUpperCase()} (${STATE.size}px)${pinchStr}`;
+  if (hudTool.textContent === toolLabel && hudGestureMode.textContent === STATE.currentGesture) return;
+  hudTool.textContent = toolLabel;
+  hudGestureMode.textContent = STATE.currentGesture;
+
+  const gestureColors = {
+    DRAW: '#10B981',
+    SELECT: '#00F0FF',
+    PINCH: '#A855F7',
+    ERASER: '#FF3366',
+    FIST: '#64748B',
+    NONE: '#475569',
+  };
+  const color = gestureColors[STATE.currentGesture] || '#00F0FF';
+  gestureBadgeDot.style.background = color;
+  gestureBadgeDot.style.boxShadow = `0 0 8px ${color}`;
+
+  // Highlight pill in bottom gesture helper
+  document.querySelectorAll('.helper-pill').forEach((pill) => {
     pill.classList.toggle('highlight', pill.dataset.gesture === STATE.currentGesture);
   });
 }
@@ -1340,18 +1318,19 @@ function getExportCanvas() {
 
 function exportImage(format = 'png') {
   const exportCanvas = getExportCanvas();
-  const filename = exportName(format);
+  const timestamp = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 14);
+  const filename = `AirScribe_Note_${timestamp}.${format}`;
   const link = document.createElement('a');
   link.download = filename;
   link.href = exportCanvas.toDataURL(`image/${format}`, 0.95);
   link.click();
   playSound('success');
-  showToast(`Downloaded ${filename}`);
+  showToast(`Downloaded ${filename}`, '📥');
 }
 
 function exportPdf() {
   if (!window.jspdf) {
-    showToast('PDF export unavailable. Check your connection or save a PNG.');
+    showToast('PDF generator loading...', '⏳');
     return;
   }
   const { jsPDF } = window.jspdf;
@@ -1365,10 +1344,11 @@ function exportPdf() {
   const imgData = exportCanvas.toDataURL('image/jpeg', 0.95);
   pdf.addImage(imgData, 'JPEG', 0, 0, drawingCanvas.width, drawingCanvas.height);
 
-  const filename = exportName('pdf');
+  const timestamp = new Date().toISOString().replace(/[-:T.]/g, '').slice(0, 14);
+  const filename = `AirScribe_Note_${timestamp}.pdf`;
   pdf.save(filename);
   playSound('success');
-  showToast(`Exported ${filename}`);
+  showToast(`Exported ${filename}`, '📄');
 }
 
 async function copyCanvasToClipboard() {
@@ -1380,10 +1360,10 @@ async function copyCanvasToClipboard() {
         new ClipboardItem({ 'image/png': blob })
       ]);
       playSound('success');
-      showToast('Copied Note to Clipboard!');
+      showToast('Copied Note to Clipboard!', '📋');
     });
   } catch (err) {
-    showToast('Clipboard copy not supported by browser');
+    showToast('Clipboard copy not supported by browser', '⚠️');
   }
 }
 
@@ -1457,16 +1437,7 @@ function moveCursor(point) {
   virtualCursor.style.transform = `translate3d(${point.x}px, ${point.y}px, 0) translate(-50%, -50%)`;
 }
 
-function overControls(point) {
-  return !!document.elementFromPoint(point.x, point.y)?.closest('.toolbar-wrapper, footer, .pip-container, dialog');
-}
-
 function onHandResults(results) {
-  if (boardName === document.activeElement) {
-    virtualCursor.classList.remove('visible');
-    resetDwell();
-    return;
-  }
   if (results.motionTip) {
     // Optical tracking may continue an existing stroke, never start one,
     // activate a button, erase ink, or change the gesture.
@@ -1475,7 +1446,7 @@ function onHandResults(results) {
     const point = smoothPoint({ x: (1 - tip.x) * innerWidth, y: tip.y * innerHeight });
     if (point === STATE.prevPoint) return;
     moveCursor(point);
-    if (!overControls(point) && STATE.tool === 'pen' && STATE.strokeInProgress &&
+    if (point.y >= 95 && STATE.tool === 'pen' && STATE.strokeInProgress &&
         (STATE.currentGesture === 'DRAW' || (STATE.pinchToDraw && STATE.currentGesture === 'PINCH'))) {
       STATE.currentStrokePoints.push(point);
       drawSmoothStrokeSegment(STATE.currentStrokePoints, STATE.color, STATE.size, false, false);
@@ -1501,7 +1472,7 @@ function onHandResults(results) {
   const h = window.innerHeight;
 
   // The mirrored video is composited directly by the browser.
-  const showPip = !pipContainer.hidden && !pipBody.hidden;
+  const showPip = pipContainer.style.display !== 'none';
   if (showPip) {
     pipCtx.save();
     pipCtx.translate(pipCanvas.width, 0);
@@ -1531,6 +1502,7 @@ function onHandResults(results) {
   const rawTip = { x: rawX, y: rawY };
 
   // Classify Gesture
+  const previousGesture = STATE.currentGesture;
   const gesture = classifyGestures(lms);
   STATE.currentGesture = gesture;
   updateHud();
@@ -1544,15 +1516,27 @@ function onHandResults(results) {
   // Reticle Eraser Ring
   virtualCursor.classList.toggle('eraser-mode', (gesture === 'ERASER' || STATE.tool === 'eraser'));
 
+  const badgeMap = {
+    DRAW: '✍️',
+    SELECT: '✌️',
+    ERASER: '🧹',
+    PINCH: '🤏',
+    FIST: '✊',
+    NONE: '✋',
+  };
+  if (gesture !== previousGesture) cursorBadge.textContent = badgeMap[gesture] || '✋';
+
+  // 3. Test Toolbar Interaction
   if (isMouseDown) return;
-  if (guideModalBackdrop.open || overControls(smoothed)) {
+
+  const inToolbarArea = smoothed.y < 95;
+  if (inToolbarArea) {
     finishStroke();
     if (gesture === 'SELECT' || gesture === 'PINCH') checkToolbarHover(smoothed, gesture === 'PINCH');
     else resetDwell();
     return;
   }
   if (STATE.hoveredElement) resetDwell();
-  if (openMenu && gesture === 'DRAW') closeMenu();
 
   // 4. Drawing & Eraser Mechanics
   if (gesture === 'ERASER' || STATE.tool === 'eraser') {
@@ -1561,7 +1545,6 @@ function onHandResults(results) {
       STATE.strokeInProgress = true;
     }
     const r = gesture === 'ERASER' ? STATE.eraserRadius * 2 : STATE.eraserRadius;
-    virtualCursor.style.setProperty('--radius', r + 'px');
     eraseAt(smoothed, r);
     STATE.prevPoint = smoothed;
     return;
@@ -1588,7 +1571,6 @@ function onHandResults(results) {
   const isDrawingActive = (gesture === 'DRAW' || (STATE.pinchToDraw && gesture === 'PINCH'));
 
   if (isDrawingActive) {
-    welcome.hidden = true;
     // Continuous Freehand Ink / Neon / Highlighter / Laser Wand
     if (['pen', 'neon', 'wand', 'highlighter'].includes(STATE.tool)) {
       if (STATE.strokeInProgress && STATE.prevPoint === smoothed && STATE.tool !== 'wand') return;
@@ -1622,6 +1604,8 @@ function onHandResults(results) {
         // Subtle cyber sparkle trail
         if (STATE.tool === 'neon') {
           spawnParticles(smoothed.x, smoothed.y, 2, STATE.color, 2);
+        } else if (Math.random() < 0.25) {
+          spawnParticles(smoothed.x, smoothed.y, 1, STATE.color, 1);
         }
       }
 
@@ -1644,20 +1628,19 @@ function onHandResults(results) {
 // Keyboard Hotkeys Engine
 // =========================================================
 window.addEventListener('keydown', (e) => {
-  if (guideModalBackdrop.open) return;
-  if (e.target === boardName) {
-    if (e.key === 'Enter' || e.key === 'Escape') { e.preventDefault(); boardName.blur(); }
+  // If dialog is open and Escape pressed, close it
+  if (e.key === 'Escape' && guideModalBackdrop.classList.contains('open')) {
+    guideModalBackdrop.classList.remove('open');
     return;
   }
-  if (e.key === 'Escape') { closeMenu(true); return; }
-  if (e.ctrlKey || e.metaKey || e.altKey) {
-    if (e.altKey || !['z','y'].includes(e.key.toLowerCase())) return;
+
+  if (e.ctrlKey && e.key.toLowerCase() === 'z') {
     e.preventDefault();
-    if (e.key.toLowerCase() === 'y' || e.shiftKey) redo();
-    else undo();
-    return;
-  }
-  if (e.key.toLowerCase() === 'c' && !e.repeat) {
+    undo();
+  } else if (e.ctrlKey && e.key.toLowerCase() === 'y') {
+    e.preventDefault();
+    redo();
+  } else if (e.key.toLowerCase() === 'c' && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat) {
     clearCanvas();
   } else if (e.key.toLowerCase() === 's') {
     exportImage('png');
@@ -1712,12 +1695,8 @@ window.addEventListener('keydown', (e) => {
 // Mouse & Touch Fallback Support
 // =========================================================
 let isMouseDown = false;
-const viewport = document.getElementById('canvasViewport');
-viewport.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || !e.isPrimary || guideModalBackdrop.open) return;
-  finishStroke();
-  welcome.hidden = true;
-  viewport.setPointerCapture(e.pointerId);
+window.addEventListener('mousedown', (e) => {
+  if (e.clientY < 95 || e.target.closest('.toolbar-wrapper, .status-hud, .pip-container, .guide-modal')) return;
   isMouseDown = true;
   initAudio();
   const pt = { x: e.clientX, y: e.clientY };
@@ -1732,7 +1711,7 @@ viewport.addEventListener('pointerdown', e => {
     return;
   }
 
-  if (!['line','rectangle','circle','arrow'].includes(STATE.tool)) pushUndoState();
+  pushUndoState();
   STATE.currentStrokePoints = [pt];
 
   if (['line', 'rectangle', 'circle', 'arrow'].includes(STATE.tool)) {
@@ -1741,8 +1720,7 @@ viewport.addEventListener('pointerdown', e => {
   }
 });
 
-viewport.addEventListener('pointermove', (e) => {
-  if (!e.isPrimary) return;
+window.addEventListener('mousemove', (e) => {
   const curr = { x: e.clientX, y: e.clientY };
   STATE.mousePoint = curr;
 
@@ -1791,71 +1769,35 @@ viewport.addEventListener('pointermove', (e) => {
   }
 });
 
-viewport.addEventListener('lostpointercapture', e => {
-  if (!e.isPrimary || !isMouseDown) return;
-  isMouseDown = false;
-  finishStroke();
+window.addEventListener('mouseup', (event) => {
+  if (isMouseDown) {
+    isMouseDown = false;
+    finishStroke();
+  }
 });
 
 // =========================================================
 // Initialization & Camera Setup
 // =========================================================
-let stopCamera = null;
-function cameraState(active) {
-  STATE.cameraActive = active;
-  camera.disabled = startCamera.disabled = false;
-  camera.setAttribute('aria-pressed', String(active));
-  camera.title = active ? 'Turn off camera' : 'Enable camera';
-  camera.setAttribute('aria-label', camera.title);
-  camera.querySelector('span').textContent = active ? 'Camera on' : 'Camera off';
-  pipContainer.hidden = !active || STATE.canvasMode === 'camera';
-  if (active) {
-    welcome.hidden = true;
-  } else {
-    if (!isMouseDown) finishStroke();
-    STATE.smoothIndexTip = null;
-    STATE.currentGesture = 'NONE';
-    STATE.fpsStart = 0;
-    hudFps.textContent = '— FPS';
-    virtualCursor.classList.remove('visible');
-    resetDwell();
-    updateBiometricHUD([false,false,false,false,false]);
-    updateHud();
-    if (STATE.canvasMode === 'camera') document.getElementById('btnThemeMode').click();
-  }
-}
+async function initCameraAndTracker() {
+  showToast('Starting Camera & Gesture AI Engine...', '🚀', 3000);
 
-async function toggleCamera() {
-  if (camera.disabled) return;
-  if (stopCamera) {
-    stopCamera();
-    stopCamera = null;
-    cameraState(false);
-    return;
-  }
-  camera.disabled = startCamera.disabled = true;
-  camera.querySelector('span').textContent = 'Starting…';
   function cameraError(err) {
-    stopCamera = null;
-    cameraState(false);
-    const msg = err.name === 'NotAllowedError' ? 'Allow camera access in your browser, then try again.'
-      : 'Camera unavailable. Check your webcam or draw directly on the board.';
-    if (!welcome.hidden) document.getElementById('intro').textContent = msg;
-    else showToast(msg);
+    STATE.cameraActive = false;
+    hudFps.textContent = '— FPS';
+    console.error('Camera access failed:', err);
+    showToast('Webcam not active. Mouse/Trackpad drawing is fully active!', '🖱️', 5000);
   }
   try {
-    stopCamera = await startHandInput(videoElement, onHandResults, cameraError);
-    cameraState(true);
-    videoElement.srcObject?.getVideoTracks()[0]?.addEventListener('ended', () => {
-      if (stopCamera) { stopCamera(); cameraError(new Error('Camera disconnected')); }
-    }, { once:true });
-  } catch (err) { cameraError(err); }
+    await startHandInput(videoElement, onHandResults, cameraError);
+    STATE.cameraActive = true;
+    showToast('Ready! Lift 1 finger to Draw, 2 to Hover', '✨', 3500);
+  } catch (err) {
+    cameraError(err);
+  }
 }
 
-camera.addEventListener('click',toggleCamera);
-startCamera.addEventListener('click',toggleCamera);
-updateHud();
-// Resume gesture input only when the user has already allowed the camera.
-navigator.permissions?.query({name:'camera'}).then(permission => {
-  if (permission.state === 'granted' && !stopCamera && !isMouseDown && !welcome.hidden) toggleCamera();
-}).catch(() => {});
+// Start Application on Load
+window.addEventListener('DOMContentLoaded', () => {
+  initCameraAndTracker();
+});

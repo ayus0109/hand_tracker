@@ -1,628 +1,577 @@
-<!doctype html>
+<!DOCTYPE html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>AirScribe — Gesture whiteboard</title>
-    <meta
-      name="description"
-      content="Write, draw and teach with hand gestures, a stylus or a mouse. Save your whiteboard as a PNG or PDF."
-    />
-    <link rel="stylesheet" href="style.css?v=studio1" />
-    <link rel="icon" href="mark.svg" />
-    <script src="hand-input.js?v=2"></script>
-    <script defer src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
-  </head>
-  <body class="mode-whiteboard">
-    <header id="toolbarWrapper" class="toolbar-wrapper">
-      <div class="menubar">
-        <div class="brand"><img src="mark.svg" alt="" width="34" height="34" />AirScribe</div>
-        <label class="name"
-          ><input
-            id="boardName"
-            aria-label="Board name"
-            maxlength="54"
-            value="Untitled board"
-            placeholder="Untitled board" /><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m4 16 13-13q1-1 2 0l2 2q1 1 0 2L8 20l-6 2zM14 6l4 4M4 16l4 4" /></svg
-        ></label>
-        <div class="actions">
-          <button id="camera" title="Enable camera" aria-label="Enable camera" aria-pressed="false">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M4 6h10q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2ZM16 10l6-4v12l-6-4" /></svg
-            ><span>Camera off</span>
-          </button>
-          <hr />
-          <button id="btnClear" title="Clear screen (C)" aria-label="Clear screen (C)">
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 6h18M19 6l-1 14H6L5 6m4 0V3h6v3m-5 4v6m4-6v6" /></svg
-            ><span>Clear screen</span>
-          </button>
-          <div class="group">
-            <button
-              id="export"
-              title="Export board"
-              aria-label="Export board"
-              aria-controls="exportPanel"
-              aria-expanded="false"
-            >
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M12 16V3m-5 5 5-5 5 5M4 15v4q0 2 2 2h12q2 0 2-2v-4" /></svg
-              ><span>Export</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-            </button>
-            <div class="panel" id="exportPanel" hidden>
-              <button class="action-btn accent-btn" id="btnExportPng" title="Download PNG">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
-                  <polyline points="7 10 12 15 17 10" />
-                  <line x1="12" y1="15" x2="12" y2="3" />
-                </svg>
-                Download PNG
-              </button>
-              <button class="action-btn accent-btn" id="btnExportPdf" title="Export PDF">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z" />
-                  <polyline points="14 2 14 8 20 8" />
-                  <line x1="16" y1="13" x2="8" y2="13" />
-                  <line x1="16" y1="17" x2="8" y2="17" />
-                </svg>
-                Download PDF
-              </button>
-              <button class="action-btn icon-only" id="btnCopyClipboard" title="Copy Image">
-                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                  <rect width="14" height="14" x="8" y="8" rx="2" ry="2" />
-                  <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2" />
-                </svg>
-                Copy image
-              </button>
-            </div>
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AirScribe 2.0 — Interactive AI Gesture Whiteboard</title>
+  <meta name="description" content="Next-generation touchless virtual whiteboard powered by real-time computer vision, MediaPipe hand tracking, and interactive VFX." />
+
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600;700&family=Outfit:wght@400;500;600;700;800&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+
+  <!-- MediaPipe & PDF Dependencies -->
+  <script src="hand-input.js?v=2"></script>
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+  <link rel="stylesheet" href="style.css?v=tracking5" />
+</head>
+<body class="mode-camera">
+
+  <!-- Ambient Cyber Lighting Background Elements -->
+  <div class="ambient-glow ambient-glow-1"></div>
+  <div class="ambient-glow ambient-glow-2"></div>
+
+  <!-- Top Floating Dynamic Island Toolbar -->
+  <header class="toolbar-wrapper" id="toolbarWrapper">
+    <div class="toolbar-container" id="toolbarContainer">
+
+      <!-- Brand & Live AI Heartbeat -->
+      <div class="toolbar-brand" id="brandSection">
+        <div class="brand-logo">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+            <path d="m18 15-6-6-6 6"/>
+            <path d="M12 3v12"/>
+            <path d="M5 21h14"/>
+          </svg>
+          <span class="logo-pulse"></span>
+        </div>
+        <div class="brand-info">
+          <div class="brand-title-row">
+            <span class="brand-title">AirScribe</span>
+            <span class="brand-version">2.0</span>
+          </div>
+          <div class="ai-status-row">
+            <span class="ai-pulse-dot" id="aiStatusDot"></span>
+            <span class="ai-status-text" id="aiStatusText">AI Ready</span>
           </div>
         </div>
       </div>
-      <div id="toolbarContainer" class="toolbar surface" role="toolbar" aria-label="Drawing tools">
-        <button id="btnUndo" title="Undo (Ctrl+Z)" aria-label="Undo (Ctrl+Z)">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5 3 10l5 5M4 10h10a6 6 0 0 1 6 6v2" /></svg>
-        </button>
-        <button id="btnRedo" title="Redo (Ctrl+Y)" aria-label="Redo (Ctrl+Y)">
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m16 5 5 5-5 5M20 10H10a6 6 0 0 0-6 6v2" />
-          </svg>
-        </button>
-        <hr />
-        <button
-          id="btnToolPen"
-          title="Pen (D)"
-          aria-label="Pen (D)"
-          class="tool-btn active"
-          data-tool="pen"
-          aria-pressed="true"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m4 16 13-13q1-1 2 0l2 2q1 1 0 2L8 20l-6 2zM14 6l4 4M4 16l4 4" />
-          </svg>
-        </button>
-        <button
-          id="btnToolHighlighter"
-          title="Highlighter (H)"
-          aria-label="Highlighter (H)"
-          class="tool-btn"
-          data-tool="highlighter"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="m16 3-10 10 6 6L22 9M6 13l-3 5 3 3 6-2M2 22h12" />
-          </svg>
-        </button>
-        <button
-          id="btnToolEraser"
-          title="Eraser (E)"
-          aria-label="Eraser (E)"
-          class="tool-btn"
-          data-tool="eraser"
-          aria-pressed="false"
-        >
-          <svg viewBox="0 0 24 24" aria-hidden="true">
-            <path d="M10 20H6l-4-4a2 2 0 0 1 0-3l10-10q1-1 2 0l6 6q1 1 0 2l-9 9h11M7 8l8 8" />
-          </svg>
-        </button>
-        <div class="group">
-          <button
-            id="shapes"
-            title="Shapes"
-            aria-label="Shapes"
-            aria-controls="shapesPanel"
-            aria-expanded="false"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M3 3h12v6M3 3v12h6M21 15a6 6 0 1 1-12 0 6 6 0 1 1 12 0" /></svg
-            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-          </button>
-          <div class="panel" id="shapesPanel" hidden>
-            <button
-              class="tool-btn icon-only"
-              id="btnToolLine"
-              data-tool="line"
-              aria-pressed="false"
-              title="Straight Line (L)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="5" y1="19" x2="19" y2="5" />
-              </svg>
-              Line
-            </button>
-            <button
-              class="tool-btn icon-only"
-              id="btnToolRect"
-              data-tool="rectangle"
-              aria-pressed="false"
-              title="Rectangle (R)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <rect width="18" height="14" x="3" y="5" rx="2" />
-              </svg>
-              Rectangle
-            </button>
-            <button
-              class="tool-btn icon-only"
-              id="btnToolCircle"
-              data-tool="circle"
-              aria-pressed="false"
-              title="Circle (O)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="9" />
-              </svg>
-              Circle
-            </button>
-            <button
-              class="tool-btn icon-only"
-              id="btnToolArrow"
-              data-tool="arrow"
-              aria-pressed="false"
-              title="Arrow (A)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <line x1="5" y1="19" x2="19" y2="5" />
-                <polyline points="10 5 19 5 19 14" />
-              </svg>
-              Arrow
-            </button>
-          </div>
-        </div>
-        <div class="group">
-          <button
-            id="more"
-            title="More tools"
-            aria-label="More tools"
-            aria-controls="morePanel"
-            aria-expanded="false"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h.1m6.9 0h.1m6.9 0h.1" /></svg>
-          </button>
-          <div class="panel" id="morePanel" hidden>
-            <button
-              class="tool-btn glow-tool-btn"
-              id="btnToolNeon"
-              data-tool="neon"
-              aria-pressed="false"
-              title="Neon Glow Ink (N)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z" />
-              </svg>
 
-              Neon pen
-            </button>
-            <button
-              class="tool-btn wand-tool-btn"
-              id="btnToolWand"
-              data-tool="wand"
-              aria-pressed="false"
-              title="Laser Wand / Disappearing Trail (V)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <path d="m15 4-2 4 4 2-2 4" />
-                <path d="M4 20l7-7" />
-                <circle cx="18" cy="6" r="2" />
-              </svg>
+      <div class="toolbar-divider"></div>
 
-              Fading ink
-            </button>
-            <button
-              class="tool-btn icon-only"
-              id="btnToolLaser"
-              data-tool="laser"
-              aria-pressed="false"
-              title="Laser Pointer (K)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="4" fill="currentColor" />
-                <path d="M12 2v4M12 18v4M2 12h4M18 12h4" />
-              </svg>
-              Laser pointer
-            </button>
-            <button
-              class="tool-btn icon-only"
-              id="btnToolSpotlight"
-              data-tool="spotlight"
-              aria-pressed="false"
-              title="Spotlight (J)"
-            >
-              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <circle cx="12" cy="12" r="9" />
-                <circle cx="12" cy="12" r="3" />
-              </svg>
-              Spotlight
-            </button>
-          </div>
-        </div>
-        <hr />
-        <div class="group">
-          <button
-            id="colors"
-            title="Ink color"
-            aria-label="Ink color"
-            aria-controls="colorsPanel"
-            aria-expanded="false"
-          >
-            <span></span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-          </button>
-          <div class="panel" id="colorsPanel" hidden>
-            <button
-              class="color-swatch"
-              title="Graphite"
-              aria-label="Graphite"
-              data-color="#202533"
-              style="--c: #202533"
-            ></button>
-            <button
-              class="color-swatch active"
-              title="Blue"
-              aria-label="Blue"
-              data-color="#365CF5"
-              style="--c: #365cf5"
-            ></button>
-            <button
-              class="color-swatch"
-              title="Red"
-              aria-label="Red"
-              data-color="#E24D54"
-              style="--c: #e24d54"
-            ></button>
-            <button
-              class="color-swatch"
-              title="Orange"
-              aria-label="Orange"
-              data-color="#F5A029"
-              style="--c: #f5a029"
-            ></button>
-            <button
-              class="color-swatch"
-              title="Green"
-              aria-label="Green"
-              data-color="#15A379"
-              style="--c: #15a379"
-            ></button>
-            <button
-              class="color-swatch"
-              title="Violet"
-              aria-label="Violet"
-              data-color="#9157DF"
-              style="--c: #9157df"
-            ></button>
-            <button
-              class="color-swatch"
-              title="Slate"
-              aria-label="Slate"
-              data-color="#64748B"
-              style="--c: #64748b"
-            ></button>
-            <button
-              class="color-swatch"
-              title="White"
-              aria-label="White"
-              data-color="#FFFFFF"
-              style="--c: #ffffff"
-            ></button>
-            <label class="color-picker-label" title="Custom color"
-              ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14M12 5v14" /></svg
-              ><input type="color" id="customColorInput" value="#365cf5" aria-label="Custom color"
-            /></label>
-          </div>
-        </div>
-        <div class="group">
-          <button
-            id="widthBtn"
-            title="Stroke width"
-            aria-label="Stroke width"
-            aria-controls="widthBtnPanel"
-            aria-expanded="false"
-          >
-            <i id="sizePreviewDot"></i><span id="widthLabel">8 px</span
-            ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-          </button>
-          <div class="panel" id="widthBtnPanel" hidden>
-            <button class="size-btn" data-size="4"><i style="height: 4px"></i>4 px</button>
-            <button class="size-btn active" data-size="8"><i style="height: 8px"></i>8 px</button>
-            <button class="size-btn" data-size="16"><i style="height: 16px"></i>16 px</button>
-            <button class="size-btn" data-size="28"><i style="height: 16px"></i>28 px</button>
-          </div>
-        </div>
-        <hr />
-        <button
-          class="tool-btn icon-only active"
-          id="btnRecognize"
-          type="button"
-          aria-pressed="true"
-          title="Auto-correct pen strokes (B)"
-          aria-label="Auto-correct pen strokes (B)"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
-          >
-            <path
-              d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 16l4-8 4 8m-6.5-3h5"
-            />
+      <!-- Main Drawing Tools -->
+      <div class="toolbar-group" id="toolsGroup" role="group" aria-label="Drawing Tools">
+        <button class="tool-btn active" id="btnToolPen" data-tool="pen" data-tooltip="Classic Pen (D)" title="Classic Pen (D)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M17 3a2.85 2.83 0 1 1 4 4L7.5 20.5 2 22l1.5-5.5Z"/>
           </svg>
-          <span>Auto-fix</span>
+          <span>Pen</span>
+        </button>
+
+        <button class="tool-btn glow-tool-btn" id="btnToolNeon" data-tool="neon" data-tooltip="Neon Glow Ink (N)" title="Neon Glow Ink (N)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M13 2 3 14h9l-1 8 10-12h-9l1-8z"/>
+          </svg>
+          <span>Neon</span>
+        </button>
+
+        <button class="tool-btn wand-tool-btn" id="btnToolWand" data-tool="wand" data-tooltip="Laser Wand / Disappearing Trail (V)" title="Laser Wand / Disappearing Trail (V)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m15 4-2 4 4 2-2 4"/>
+            <path d="M4 20l7-7"/>
+            <circle cx="18" cy="6" r="2"/>
+          </svg>
+          <span>Wand</span>
+        </button>
+
+        <button class="tool-btn" id="btnToolHighlighter" data-tool="highlighter" data-tooltip="Highlighter (H)" title="Highlighter (H)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m9 11-6 6v3h3l6-6"/>
+            <path d="m22 12-4.6 4.6a2 2 0 0 1-2.8 0l-5.2-5.2a2 2 0 0 1 0-2.8L14 4"/>
+          </svg>
+          <span>High</span>
+        </button>
+
+        <button class="tool-btn" id="btnToolEraser" data-tool="eraser" data-tooltip="Eraser (E or Open Palm)" title="Eraser (E or Open Palm)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m7 21-4.3-4.3c-1-1-1-2.5 0-3.4l9.6-9.6c1-1 2.5-1 3.4 0l5.6 5.6c1 1 1 2.5 0 3.4L13 21"/>
+            <path d="M22 21H7"/>
+          </svg>
+          <span>Eraser</span>
         </button>
       </div>
-      <div class="surface" id="collapsedCapsule">
-        <button id="btnExpandToolbar" title="Show tools" aria-label="Show tools">
-          <i id="capsuleColorDot"></i><span id="capsuleToolLabel">Pen</span
-          ><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
-        </button>
-      </div>
-    </header>
-    <main class="canvas-viewport" id="canvasViewport">
-      <video id="webcamVideo" autoplay playsinline muted></video>
 
-      <canvas id="gridCanvas" class="viewport-layer"></canvas>
+      <div class="toolbar-divider"></div>
 
-      <canvas id="drawingCanvas" class="viewport-layer"></canvas>
-
-      <canvas id="previewCanvas" class="viewport-layer"></canvas>
-
-      <canvas id="particleCanvas" class="viewport-layer"></canvas>
-
-      <div class="virtual-cursor" id="virtualCursor">
-        <div class="cursor-dot" id="cursorDot"></div>
-        <div class="cursor-dwell-ring">
-          <svg viewBox="0 0 48 48">
-            <circle cx="24" cy="24" r="20" class="dwell-bg"></circle>
-            <circle cx="24" cy="24" r="20" class="dwell-fill" id="dwellFillCircle"></circle>
+      <!-- Geometric & Presenter Tools -->
+      <div class="toolbar-group" id="shapesGroup" role="group" aria-label="Shapes">
+        <button class="tool-btn icon-only" id="btnToolLine" data-tool="line" data-tooltip="Line (L)" title="Straight Line (L)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="5" y1="19" x2="19" y2="5"/>
           </svg>
-        </div>
-        <div class="cursor-eraser-ring" id="cursorEraserRing"></div>
-      </div>
-    </main>
+        </button>
 
-    <section id="welcome" aria-label="Getting started">
-      <img src="air-ink.svg" alt="" width="276" height="134" />
-      <h1>Draw in the air</h1>
-      <p id="intro">Use hand gestures with your camera,<br />or draw with a mouse, stylus or touch.</p>
-      <button id="startCamera" title="Enable camera" aria-label="Enable camera">
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M4 6h10q2 0 2 2v8q0 2-2 2H4q-2 0-2-2V8q0-2 2-2ZM16 10l6-4v12l-6-4" /></svg
-        >Enable camera
-      </button>
-      <p id="privacy">Video stays on this device.</p>
-    </section>
+        <button class="tool-btn icon-only" id="btnToolRect" data-tool="rectangle" data-tooltip="Rectangle (R)" title="Rectangle (R)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect width="18" height="14" x="3" y="5" rx="2"/>
+          </svg>
+        </button>
 
-    <aside id="pipContainer" class="pip-container surface" hidden>
-      <div class="pip-header">
-        <span id="gestureBadgeDot"></span><span id="hudGestureMode">Waiting</span
-        ><span id="hudFps">— FPS</span>
-        <button id="btnPipToggle" title="Toggle preview" aria-label="Toggle preview" aria-expanded="true">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m7 10 5 5 5-5" /></svg>
+        <button class="tool-btn icon-only" id="btnToolCircle" data-tool="circle" data-tooltip="Circle (O)" title="Circle (O)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/>
+          </svg>
+        </button>
+
+        <button class="tool-btn icon-only" id="btnToolArrow" data-tool="arrow" data-tooltip="Arrow (A)" title="Arrow (A)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <line x1="5" y1="19" x2="19" y2="5"/>
+            <polyline points="10 5 19 5 19 14"/>
+          </svg>
+        </button>
+
+        <button class="tool-btn icon-only" id="btnToolLaser" data-tool="laser" data-tooltip="Laser Pointer (K)" title="Laser Pointer (K)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="4" fill="currentColor"/>
+            <path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>
+          </svg>
+        </button>
+
+        <button class="tool-btn icon-only" id="btnToolSpotlight" data-tool="spotlight" data-tooltip="Spotlight (J)" title="Spotlight (J)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="9"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
         </button>
       </div>
-      <div id="pipBody">
-        <canvas id="pipCanvas"></canvas>
-        <div id="fingerSensorBar" aria-label="Raised fingers">
-          <span id="fnThumb" title="Thumb">T</span><span id="fnIndex" title="Index">I</span
-          ><span id="fnMiddle" title="Middle">M</span><span id="fnRing" title="Ring">R</span
-          ><span id="fnPinky" title="Pinky">P</span>
+
+      <div class="toolbar-divider"></div>
+
+      <div class="toolbar-group" aria-label="Ink recognition" role="group">
+        <button class="tool-btn icon-only" id="btnLetters" type="button" aria-pressed="false" data-tooltip="Letters only (A–Z)" title="Letters only (A–Z)" aria-label="Letters only (A–Z)">AZ</button>
+        <button class="tool-btn icon-only active" id="btnRecognize" type="button" aria-pressed="true" data-tooltip="Auto-correct pen strokes (B)" title="Auto-correct pen strokes (B)" aria-label="Auto-correct pen strokes (B)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <path d="M8 3H4a1 1 0 0 0-1 1v4m13-5h4a1 1 0 0 1 1 1v4M3 16v4a1 1 0 0 0 1 1h4m13-5v4a1 1 0 0 1-1 1h-4M8 16l4-8 4 8m-6.5-3h5"/>
+          </svg>
+        </button>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- Designer Color Palette Studio -->
+      <div class="toolbar-group color-group" id="colorGroup">
+        <button class="color-swatch active" data-color="#3B5BFD" style="--c: #3B5BFD;" data-tooltip="Royal Indigo" title="Royal Indigo"></button>
+        <button class="color-swatch" data-color="#1E1F24" style="--c: #1E1F24;" data-tooltip="Obsidian Black" title="Obsidian Black"></button>
+        <button class="color-swatch" data-color="#2D8A68" style="--c: #2D8A68;" data-tooltip="Sage Forest" title="Sage Forest"></button>
+        <button class="color-swatch" data-color="#E05D44" style="--c: #E05D44;" data-tooltip="Warm Terracotta" title="Warm Terracotta"></button>
+        <button class="color-swatch" data-color="#F2A900" style="--c: #F2A900;" data-tooltip="Tuscan Gold" title="Tuscan Gold"></button>
+        <button class="color-swatch" data-color="#64748B" style="--c: #64748B;" data-tooltip="Nordic Slate" title="Nordic Slate"></button>
+        <button class="color-swatch" data-color="#9333EA" style="--c: #9333EA;" data-tooltip="Berry Plum" title="Berry Plum"></button>
+        <button class="color-swatch" data-color="#F8FAFC" style="--c: #F8FAFC;" data-tooltip="Chalk White" title="Chalk White"></button>
+
+        <!-- Custom HTML5 Color Picker -->
+        <label class="color-picker-label" data-tooltip="Custom Color" title="Custom Color">
+          <input type="color" id="customColorInput" value="#3B5BFD" />
+          <span class="color-picker-wheel"></span>
+        </label>
+      </div>
+
+      <div class="toolbar-divider"></div>
+
+      <!-- Brush Size Studio with Dynamic Indicator -->
+      <div class="toolbar-group size-group" id="sizeGroup">
+        <button class="size-btn" data-size="4" data-tooltip="Fine 4px (Key 1)" title="Fine (4px)">S</button>
+        <button class="size-btn active" data-size="8" data-tooltip="Medium 8px (Key 2)" title="Medium (8px)">M</button>
+        <button class="size-btn" data-size="16" data-tooltip="Bold 16px (Key 3)" title="Bold (16px)">L</button>
+        <button class="size-btn" data-size="28" data-tooltip="Marker 28px (Key 4)" title="Marker (28px)">XL</button>
+        <div class="size-preview-dot-wrap" data-tooltip="Current Tip Size">
+          <span class="size-preview-dot" id="sizePreviewDot"></span>
         </div>
       </div>
-    </aside>
-    <footer>
-      <div class="surface utilities">
-        <div class="group">
-          <button
-            id="options"
-            title="Board settings"
-            aria-label="Board settings"
-            aria-controls="optionsPanel"
-            aria-expanded="false"
-          >
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M3 7h4m4 0h10M3 17h10m4 0h4M11 7a2 2 0 1 1-4 0 2 2 0 0 1 4 0m6 10a2 2 0 1 1-4 0 2 2 0 0 1 4 0"
-              />
+
+      <div class="toolbar-divider"></div>
+
+      <!-- Action & Utility Controls -->
+      <div class="toolbar-group action-group" id="actionGroup">
+        <button class="action-btn icon-only" id="btnUndo" data-tooltip="Undo (Ctrl+Z)" title="Undo (Ctrl+Z)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M9 14 4 9l5-5"/>
+            <path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5v0a5.5 5.5 0 0 1-5.5 5.5H11"/>
+          </svg>
+        </button>
+
+        <button class="action-btn icon-only" id="btnRedo" data-tooltip="Redo (Ctrl+Y)" title="Redo (Ctrl+Y)">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m15 14 5-5-5-5"/>
+            <path d="M20 9H9.5A5.5 5.5 0 0 0 4 14.5v0A5.5 5.5 0 0 0 9.5 20H13"/>
+          </svg>
+        </button>
+
+        <div class="toolbar-divider"></div>
+
+        <!-- Grid Overlay Toggle -->
+        <button class="action-btn icon-only" id="btnToggleGrid" data-tooltip="Toggle Grid (G)" title="Toggle Grid Mode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect width="18" height="18" x="3" y="3" rx="2"/>
+            <path d="M3 9h18"/>
+            <path d="M3 15h18"/>
+            <path d="M9 3v18"/>
+            <path d="M15 3v18"/>
+          </svg>
+        </button>
+
+        <!-- Canvas Background Mode Cycle -->
+        <button class="action-btn mode-switcher-btn" id="btnThemeMode" data-tooltip="Cycle Mode: AR / Board / Dark / Blueprint (M)" title="Cycle Canvas Theme">
+          <span class="mode-icon-wrap" id="themeModeIcon">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+              <circle cx="12" cy="12" r="3"/>
+              <path d="M3 7V5a2 2 0 0 1 2-2h2"/>
+              <path d="M17 3h2a2 2 0 0 1 2 2v2"/>
+              <path d="M21 17v2a2 2 0 0 1-2 2h-2"/>
+              <path d="M7 21H5a2 2 0 0 1-2-2v-2"/>
             </svg>
-          </button>
-          <div class="panel" id="optionsPanel" hidden>
-            <button id="btnThemeMode" title="Change background (M)" aria-label="Change background (M)">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M4 4h16q2 0 2 2v11q0 2-2 2H4q-2 0-2-2V6q0-2 2-2M8 19v2m8-2v2M6 15h5" /></svg
-              ><span id="themeModeLabel">Whiteboard</span>
-            </button>
-            <button id="btnToggleGrid" title="Change grid (G)" aria-label="Change grid (G)">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4zM4 12h16M12 4v16" /></svg
-              ><span id="gridLabel">Dot grid</span>
-            </button>
-            <button class="action-btn icon-only" id="btnToggleAudio" title="Sound FX Toggle">
-              <svg id="iconAudioOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
-              </svg>
-              <svg
-                id="iconAudioMuted"
-                class="hidden"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="2"
-              >
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
-                <line x1="23" y1="9" x2="17" y2="15" />
-                <line x1="17" y1="9" x2="23" y2="15" />
-              </svg>
-              Sound effects
-            </button>
-            <button id="pinch" title="Pinch to draw (T)" aria-label="Pinch to draw (T)" aria-pressed="false">
-              <svg viewBox="0 0 24 24" aria-hidden="true">
-                <path
-                  d="M6 10Q10 2 14 4l6 6q3 4-1 10l-1 2M5 10q2 2 4 0l4-2 2 5-6 2H5q-4 1 0 3l5 1 3 3M4 3v2M1 7h2"
-                /></svg
-              >Pinch to draw
-            </button>
-            <button id="btnLetters" title="Letters only" aria-label="Letters only" aria-pressed="false">
-              Letters only (A–Z)
-            </button>
-            <button id="btnCollapseToolbar" title="Hide tools" aria-label="Hide tools">
-              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 15 6-6 6 6" /></svg>Hide tools
-            </button>
+          </span>
+          <span class="btn-text" id="themeModeLabel">AR Cam</span>
+        </button>
+
+        <!-- Web Audio SFX Mute/Unmute -->
+        <button class="action-btn icon-only" id="btnToggleAudio" data-tooltip="Toggle Sound FX (U)" title="Sound FX Toggle">
+          <svg id="iconAudioOn" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"/>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"/>
+          </svg>
+          <svg id="iconAudioMuted" class="hidden" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"/>
+            <line x1="23" y1="9" x2="17" y2="15"/>
+            <line x1="17" y1="9" x2="23" y2="15"/>
+          </svg>
+        </button>
+
+        <!-- Fullscreen Toggle -->
+        <button class="action-btn icon-only" id="btnFullscreen" data-tooltip="Fullscreen (F)" title="Fullscreen Mode">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3"/>
+            <path d="M21 8V5a2 2 0 0 0-2-2h-3"/>
+            <path d="M3 16v3a2 2 0 0 0 2 2h3"/>
+            <path d="M16 21h3a2 2 0 0 0 2-2v-3"/>
+          </svg>
+        </button>
+
+        <div class="toolbar-divider"></div>
+
+        <!-- Exports -->
+        <button class="action-btn accent-btn" id="btnExportPng" data-tooltip="Save Image (S)" title="Download PNG">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/>
+            <polyline points="7 10 12 15 17 10"/>
+            <line x1="12" y1="15" x2="12" y2="3"/>
+          </svg>
+          <span class="btn-text">PNG</span>
+        </button>
+
+        <button class="action-btn accent-btn" id="btnExportPdf" data-tooltip="Export PDF (P)" title="Export PDF">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>
+            <polyline points="14 2 14 8 20 8"/>
+            <line x1="16" y1="13" x2="8" y2="13"/>
+            <line x1="16" y1="17" x2="8" y2="17"/>
+          </svg>
+          <span class="btn-text">PDF</span>
+        </button>
+
+        <!-- Copy to Clipboard -->
+        <button class="action-btn icon-only" id="btnCopyClipboard" data-tooltip="Copy to Clipboard" title="Copy Image">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <rect width="14" height="14" x="8" y="8" rx="2" ry="2"/>
+            <path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>
+          </svg>
+        </button>
+
+        <!-- Gesture Guide / Help Modal Trigger -->
+        <button class="action-btn help-btn" id="btnOpenGuide" data-tooltip="Gesture Guide & Shortcuts (?)" title="Guide (?)">
+          <span class="help-btn-badge">?</span>
+        </button>
+
+        <!-- Dock Minimizer / Collapser -->
+        <button class="action-btn collapse-toggle-btn" id="btnCollapseToolbar" data-tooltip="Collapse Toolbar" title="Collapse Dock">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="m18 15-6-6-6 6"/>
+          </svg>
+        </button>
+      </div>
+
+    </div>
+
+    <!-- Mini Collapsed Floating Capsule (Shown when collapsed) -->
+    <div class="collapsed-capsule" id="collapsedCapsule">
+      <div class="capsule-icon">✍️</div>
+      <span class="capsule-tool-name" id="capsuleToolLabel">Pen</span>
+      <span class="capsule-dot" id="capsuleColorDot"></span>
+      <button class="capsule-expand-btn" id="btnExpandToolbar" title="Expand Dock">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+          <path d="m6 9 6 6 6-6"/>
+        </svg>
+      </button>
+    </div>
+    <button class="action-btn danger-hover" id="btnClear" title="Clear screen (C) · Undo with Ctrl+Z" aria-keyshortcuts="C">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
+        <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M9 6V3h6v3M10 10v8m4-8v8"/>
+      </svg>
+      <span>Clear screen</span>
+    </button>
+  </header>
+
+  <!-- Main Viewport Canvas Workspace -->
+  <main class="canvas-viewport" id="canvasViewport">
+    <!-- Background Camera Video Feed (Processed in memory) -->
+    <video id="webcamVideo" autoplay playsinline muted></video>
+
+    <!-- Layer 1: AR Camera Video Feed Frame -->
+
+    <!-- Layer 2: Cyber / Studio Grid Overlay Canvas -->
+    <canvas id="gridCanvas" class="viewport-layer"></canvas>
+
+    <!-- Layer 3: Digital Ink Drawing Layer -->
+    <canvas id="drawingCanvas" class="viewport-layer"></canvas>
+
+    <!-- Layer 4: Live Shape Ghost Previews & Laser Wand Trails -->
+    <canvas id="previewCanvas" class="viewport-layer"></canvas>
+
+    <!-- Layer 5: Cyber VFX Sparkle & Particle System Canvas -->
+    <canvas id="particleCanvas" class="viewport-layer"></canvas>
+
+    <!-- Interactive Virtual Hand Reticle / Precision Cursor -->
+    <div class="virtual-cursor" id="virtualCursor">
+      <div class="cursor-glow" id="cursorGlow"></div>
+      <div class="cursor-dot" id="cursorDot"></div>
+      <div class="cursor-dwell-ring">
+        <svg viewBox="0 0 48 48">
+          <circle cx="24" cy="24" r="20" class="dwell-bg"></circle>
+          <circle cx="24" cy="24" r="20" class="dwell-fill" id="dwellFillCircle"></circle>
+        </svg>
+      </div>
+      <div class="cursor-eraser-ring" id="cursorEraserRing"></div>
+      <div class="cursor-badge" id="cursorBadge">✍️</div>
+    </div>
+  </main>
+
+  <!-- Futuristic Holographic PiP Webcam Frame (Bottom-Right) -->
+  <div class="pip-container" id="pipContainer">
+    <div class="pip-corner pip-corner-tl"></div>
+    <div class="pip-corner pip-corner-tr"></div>
+    <div class="pip-corner pip-corner-bl"></div>
+    <div class="pip-corner pip-corner-br"></div>
+
+    <div class="pip-header" id="pipHeader">
+      <div class="pip-status-left">
+        <span class="pip-indicator"></span>
+        <span class="pip-title">Gesture Feed</span>
+      </div>
+      <div class="pip-controls">
+        <button class="pip-btn" id="btnPipToggle" title="Minimize / Restore Feed">_</button>
+      </div>
+    </div>
+    <div class="pip-body" id="pipBody">
+      <canvas id="pipCanvas"></canvas>
+      <div class="pip-crosshair"></div>
+      <div class="pip-hud-tag" id="pipHandTag">Tracking: Hand 1</div>
+    </div>
+  </div>
+
+  <!-- Interactive Telemetry HUD (Bottom-Left) -->
+  <aside class="status-hud" id="statusHud">
+    <!-- Live 5-Finger Biometric Sensor Widget -->
+    <div class="hud-item biometric-item" title="Live Finger State: Thumb, Index, Middle, Ring, Pinky">
+      <span class="hud-label">Finger Sensor</span>
+      <div class="finger-sensor-bar" id="fingerSensorBar">
+        <span class="finger-node" id="fnThumb" title="Thumb">T</span>
+        <span class="finger-node" id="fnIndex" title="Index">I</span>
+        <span class="finger-node" id="fnMiddle" title="Middle">M</span>
+        <span class="finger-node" id="fnRing" title="Ring">R</span>
+        <span class="finger-node" id="fnPinky" title="Pinky">P</span>
+      </div>
+    </div>
+
+    <div class="hud-divider"></div>
+
+    <div class="hud-item">
+      <span class="hud-label">Gesture State</span>
+      <div class="gesture-badge-wrap">
+        <span class="gesture-badge-dot" id="gestureBadgeDot"></span>
+        <span class="hud-value badge-mode" id="hudGestureMode">STANDBY</span>
+      </div>
+    </div>
+
+    <div class="hud-divider"></div>
+
+    <div class="hud-item">
+      <span class="hud-label">Active Tool</span>
+      <span class="hud-value" id="hudTool">PEN (8px)</span>
+    </div>
+
+    <div class="hud-divider"></div>
+
+    <div class="hud-item">
+      <span class="hud-label">Engine</span>
+      <span class="hud-value badge-fps" id="hudFps">— FPS</span>
+    </div>
+  </aside>
+
+  <!-- Interactive Floating Gesture Quick Legend (Bottom-Center) -->
+  <nav class="gesture-helper" id="gestureHelper" aria-label="Gesture Quick Help">
+    <div class="helper-pill" data-gesture="DRAW">
+      <span class="pill-emoji">☝️</span>
+      <span class="pill-text"><strong>1 Finger</strong> Draw</span>
+    </div>
+    <div class="helper-pill" data-gesture="SELECT">
+      <span class="pill-emoji">✌️</span>
+      <span class="pill-text"><strong>2 Fingers</strong> Select / Hover</span>
+    </div>
+    <div class="helper-pill" data-gesture="PINCH">
+      <span class="pill-emoji">🤏</span>
+      <span class="pill-text"><strong>Pinch</strong> Click</span>
+    </div>
+    <div class="helper-pill" data-gesture="ERASER">
+      <span class="pill-emoji">🖐️</span>
+      <span class="pill-text"><strong>Open Palm</strong> Erase</span>
+    </div>
+    <div class="helper-pill" data-gesture="FIST">
+      <span class="pill-emoji">✊</span>
+      <span class="pill-text"><strong>Fist</strong> Pause</span>
+    </div>
+  </nav>
+
+  <!-- Floating Toast Notification System -->
+  <div class="toast-banner" id="toastBanner" role="status" aria-live="polite">
+    <div class="toast-icon" id="toastIcon">✨</div>
+    <div class="toast-message" id="toastMessage">Welcome to AirScribe!</div>
+  </div>
+
+  <!-- Interactive Gesture Guide & Hotkeys Modal Dialog -->
+  <div class="modal-backdrop" id="guideModalBackdrop">
+    <div class="guide-modal" id="guideModal" role="dialog" aria-modal="true" aria-labelledby="guideModalTitle">
+      <div class="modal-header">
+        <div class="modal-header-left">
+          <div class="modal-icon-badge">🖐️</div>
+          <div>
+            <h2 class="modal-title" id="guideModalTitle">AirScribe Gesture & Command Guide</h2>
+            <p class="modal-subtitle">Full touchless hand tracking controls & keyboard shortcuts</p>
           </div>
         </div>
-        <button id="btnFullscreen" title="Full screen" aria-label="Full screen">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 9V3h6m6 0h6v6m0 6v6h-6m-6 0H3v-6" /></svg>
-        </button>
-        <span id="hudTool">Pen · 8 px</span>
+        <button class="modal-close-btn" id="btnCloseGuide" aria-label="Close Guide">&times;</button>
       </div>
-      <nav id="gestureHelper" class="surface" aria-label="Hand gestures">
-        <span class="helper-pill" data-gesture="DRAW" title="Point with one finger to draw."
-          ><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M8 12V4a1.6 1.6 0 1 1 3.2 0v7-1a1.6 1.6 0 0 1 3.2 0v1a1.6 1.6 0 0 1 3.2 0v1a1.6 1.6 0 0 1 3.2 0v3q0 7-7 7h-1q-4 0-6-3l-4-6q-1-3 2-2l3.4 4z"
-            /></svg
-          >Draw</span
-        ><span
-          class="helper-pill"
-          data-gesture="SELECT"
-          title="Use two fingers to move. Hold over a tool for 0.4 seconds to select it."
-          ><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M8 15 5 5q-.4-3 3-2l3.6 8L14 3q2-3 3 0l-1.4 7q2-2 3 1 3-1 2 5-1 6-7 6-5 0-7-3l-4-5q-1-3 2-2L8 15M12 12q5-1 4 2-4 1-4 4"
-            /></svg
-          >Hover</span
-        ><span
-          class="helper-pill"
-          data-gesture="PINCH"
-          title="Pinch your thumb and index finger over a control."
-          ><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M6 10Q10 2 14 4l6 6q3 4-1 10l-1 2M5 10q2 2 4 0l4-2 2 5-6 2H5q-4 1 0 3l5 1 3 3M4 3v2M1 7h2"
-            /></svg
-          >Click</span
-        ><span class="helper-pill" data-gesture="ERASER" title="Open your palm to erase ink."
-          ><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M6 15V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-7a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8q0 7-6 7-5 0-7-4l-3-5q0-3 2-1z"
-            /></svg
-          >Erase</span
-        ><span class="helper-pill" data-gesture="FIST" title="Close your fist to stop drawing."
-          ><svg viewBox="0 0 24 24" aria-hidden="true">
-            <path
-              d="M5 13V9a2 2 0 0 1 4 0v2-4a2 2 0 0 1 4 0v4-3a2 2 0 0 1 4 0v3-1a2 2 0 0 1 4 0v5q-1 7-8 7t-9-7L3 12q0-2 2-1l7 2q2 2-1 3H8"
-            /></svg
-          >Pause</span
-        >
-      </nav>
-      <button
-        id="btnOpenGuide"
-        title="Gesture guide and shortcuts (?)"
-        aria-label="Gesture guide and shortcuts (?)"
-        class="surface"
-      >
-        <svg viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M22 12a10 10 0 1 1-20 0 10 10 0 1 1 20 0M9 9a3 3 0 1 1 4 3c-1 .5-1 1-1 2M12 17h.01" /></svg
-        ><span>Gesture guide</span>
-      </button>
-    </footer>
-    <div id="toastBanner" role="status"><span id="toastMessage"></span></div>
-    <dialog id="guideModalBackdrop" aria-labelledby="guideModalTitle">
-      <div class="guide-modal">
-        <button id="btnCloseGuide" title="Close guide" aria-label="Close guide">
-          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 6 12 12M6 18 18 6" /></svg>
-        </button>
-        <h2 id="guideModalTitle">Gesture guide</h2>
-        <ul>
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M8 12V4a1.6 1.6 0 1 1 3.2 0v7-1a1.6 1.6 0 0 1 3.2 0v1a1.6 1.6 0 0 1 3.2 0v1a1.6 1.6 0 0 1 3.2 0v3q0 7-7 7h-1q-4 0-6-3l-4-6q-1-3 2-2l3.4 4z"
-              /></svg
-            ><strong>Draw</strong><span>Point with one finger to draw.</span>
-          </li>
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M8 15 5 5q-.4-3 3-2l3.6 8L14 3q2-3 3 0l-1.4 7q2-2 3 1 3-1 2 5-1 6-7 6-5 0-7-3l-4-5q-1-3 2-2L8 15M12 12q5-1 4 2-4 1-4 4"
-              /></svg
-            ><strong>Hover</strong
-            ><span>Use two fingers to move. Hold over a tool for 0.4 seconds to select it.</span>
-          </li>
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M6 10Q10 2 14 4l6 6q3 4-1 10l-1 2M5 10q2 2 4 0l4-2 2 5-6 2H5q-4 1 0 3l5 1 3 3M4 3v2M1 7h2"
-              /></svg
-            ><strong>Click</strong><span>Pinch your thumb and index finger over a control.</span>
-          </li>
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M6 15V5a1.5 1.5 0 0 1 3 0v6-8a1.5 1.5 0 0 1 3 0v8-7a1.5 1.5 0 0 1 3 0v7-4a1.5 1.5 0 0 1 3 0v8q0 7-6 7-5 0-7-4l-3-5q0-3 2-1z"
-              /></svg
-            ><strong>Erase</strong><span>Open your palm to erase ink.</span>
-          </li>
-          <li>
-            <svg viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                d="M5 13V9a2 2 0 0 1 4 0v2-4a2 2 0 0 1 4 0v4-3a2 2 0 0 1 4 0v3-1a2 2 0 0 1 4 0v5q-1 7-8 7t-9-7L3 12q0-2 2-1l7 2q2 2-1 3H8"
-              /></svg
-            ><strong>Pause</strong><span>Close your fist to stop drawing.</span>
-          </li>
-        </ul>
-        <h3>Keyboard shortcuts</h3>
-        <ul class="keys">
-          <li><kbd>D</kbd>Pen</li>
-          <li><kbd>H</kbd>Highlighter</li>
-          <li><kbd>E</kbd>Eraser</li>
-          <li><kbd>B</kbd>Auto-fix</li>
-          <li><kbd>L / R</kbd>Line / Rectangle</li>
-          <li><kbd>O / A</kbd>Circle / Arrow</li>
-          <li><kbd>N / V</kbd>Neon / Fading ink</li>
-          <li><kbd>K / J</kbd>Laser / Spotlight</li>
-          <li><kbd>1 – 4</kbd>Stroke width</li>
-          <li><kbd>T</kbd>Pinch to draw</li>
-          <li><kbd>M / G</kbd>Background / Grid</li>
-          <li><kbd>U</kbd>Sound</li>
-          <li><kbd>C</kbd>Clear screen</li>
-          <li><kbd>S / P</kbd>PNG / PDF</li>
-          <li><kbd>Ctrl Z</kbd>Undo</li>
-          <li><kbd>Ctrl Y</kbd>Redo</li>
-        </ul>
-        <p>
-          Auto-fix straightens shapes and converts recognized writing after you pause. Use Undo to restore
-          your strokes.
-        </p>
-        <button id="btnDismissGuide" title="Back to board" aria-label="Back to board">Back to board</button>
+
+      <div class="modal-body">
+        <!-- Section: Gestures Grid -->
+        <h3 class="modal-section-title">🖐️ Real-Time Hand Gestures</h3>
+        <div class="gesture-cards-grid">
+          <div class="gesture-card">
+            <div class="gesture-card-badge">☝️ 1 Finger Up</div>
+            <h4>Draw / Freehand</h4>
+            <p>Raise your index finger only. Write natural strokes, highlighter marks, or drag to form geometric shapes.</p>
+          </div>
+
+          <div class="gesture-card">
+            <div class="gesture-card-badge">✌️ 2 Fingers Up</div>
+            <h4>Hover & Navigate</h4>
+            <p>Peace sign (Index + Middle UP). Move your virtual pointer freely across the canvas without leaving ink.</p>
+          </div>
+
+          <div class="gesture-card">
+            <div class="gesture-card-badge">🤏 Pinch Tips</div>
+            <h4>Instant Click</h4>
+            <p>Touch your Thumb tip and Index fingertip together to immediately click any hovered toolbar button or color swatch.</p>
+          </div>
+
+          <div class="gesture-card">
+            <div class="gesture-card-badge">🖐️ Open Palm / 3+</div>
+            <h4>Quick Eraser</h4>
+            <p>Open your palm or raise 3+ fingers. Instantly transforms into a wide eraser ring to wipe away mistakes.</p>
+          </div>
+
+          <div class="gesture-card">
+            <div class="gesture-card-badge">⏳ 0.4s Hover Dwell</div>
+            <h4>Dwell-to-Select</h4>
+            <p>Hold two fingers over a toolbar button for 0.4 seconds to select it. Move away before selecting it again.</p>
+          </div>
+
+          <div class="gesture-card">
+            <div class="gesture-card-badge">✊ Closed Fist</div>
+            <h4>Pause / Standby</h4>
+            <p>Curl all fingers into a gentle fist to commit your active shape and pause drawing without triggering accidental marks.</p>
+          </div>
+        </div>
+
+        <!-- Section: Keyboard Shortcuts Table -->
+        <h3 class="modal-section-title">⌨️ Keyboard Shortcuts</h3>
+        <div class="shortcuts-table-wrapper">
+          <table class="shortcuts-table">
+            <thead>
+              <tr>
+                <th>Key</th>
+                <th>Action</th>
+                <th>Key</th>
+                <th>Action</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td><kbd>D</kbd></td>
+                <td>Classic Pen Tool</td>
+                <td><kbd>Ctrl</kbd> + <kbd>Z</kbd></td>
+                <td>Undo Last Stroke</td>
+              </tr>
+              <tr>
+                <td><kbd>N</kbd></td>
+                <td>Neon Glow Ink Mode</td>
+                <td><kbd>Ctrl</kbd> + <kbd>Y</kbd></td>
+                <td>Redo Stroke</td>
+              </tr>
+              <tr>
+                <td><kbd>V</kbd></td>
+                <td>Laser Wand / Trail</td>
+                <td><kbd>C</kbd></td>
+                <td>Clear Canvas</td>
+              </tr>
+              <tr>
+                <td><kbd>K</kbd> / <kbd>J</kbd></td>
+                <td>Laser Pointer / Spotlight</td>
+                <td><kbd>T</kbd></td>
+                <td>Toggle Pinch-to-Draw (🤏)</td>
+              </tr>
+              <tr>
+                <td><kbd>H</kbd> / <kbd>E</kbd></td>
+                <td>Highlighter / Eraser</td>
+                <td><kbd>M</kbd> / <kbd>G</kbd></td>
+                <td>Theme Mode / Grid</td>
+              </tr>
+              <tr>
+                <td><kbd>L</kbd> / <kbd>R</kbd> / <kbd>O</kbd> / <kbd>A</kbd></td>
+                <td>Line / Rect / Circle / Arrow</td>
+                <td><kbd>S</kbd> / <kbd>P</kbd></td>
+                <td>Export PNG / PDF</td>
+              </tr>
+              <tr>
+                <td><kbd>1</kbd> – <kbd>4</kbd></td>
+                <td>Brush Size (S, M, L, XL)</td>
+                <td><kbd>U</kbd></td>
+                <td>Toggle Sound FX</td>
+              </tr>
+              <tr>
+                <td><kbd>B</kbd></td>
+                <td colspan="3">Toggle automatic pen correction. Ctrl+Z restores your strokes.</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
-    </dialog>
-    <script src="letter-weights.js?v=1"></script>
-    <script src="gesture-weights.js?v=1"></script>
-    <script src="gesture-classifier.js?v=1"></script>
-    <script src="ink-recognition.js?v=tracking3"></script>
-    <script src="app.js?v=studio1"></script>
-  </body>
+
+      <div class="modal-footer">
+        <span class="modal-footer-hint">💡 Pro-Tip: You can also use your mouse or trackpad to draw anytime!</span>
+        <button class="modal-primary-btn" id="btnDismissGuide">Let's Draw!</button>
+      </div>
+    </div>
+  </div>
+
+
+  <!-- App Script -->
+  <script src="letter-weights.js?v=1"></script>
+  <script src="gesture-weights.js?v=1"></script>
+  <script src="gesture-classifier.js?v=1"></script>
+  <script src="ink-recognition.js?v=tracking3"></script>
+  <script src="app.js?v=tracking5"></script>
+</body>
 </html>
