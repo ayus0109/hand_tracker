@@ -1,7 +1,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 require('./web/letter-weights.js');
-const { readLetter } = require('./web/ink-recognition.js');
+const { readLetter, classifyInk } = require('./web/ink-recognition.js');
 const { extractInk, detectShape, fitShape, handwritingImage } = require('./web/ink-recognition.js');
 
 function drawFixture(paths, strokeRadius = 3) {
@@ -68,8 +68,37 @@ test('recognizes isolated letters across fine, medium and bold pen widths', () =
       const prediction = readLetter(ink);
       assert.equal(prediction.text, letter);
       assert.ok(prediction.probability >= .5);
+      assert.equal(classifyInk(ink)?.word, letter);
     }
   }
+});
+
+test('recognizes an A with overhanging, slanted or retraced crossbars instead of a star', () => {
+  const examples = [
+    [[[51,148],[89,31],[149,148]],[[29,86],[165,86]]],
+    [[[51,148],[78,44],[93,31],[108,39],[149,148]],[[29,90],[165,81]]],
+    [[[40,148],[90,28]],[[94,32],[145,151]],[[26,99],[169,102]]],
+    [[[43,150],[89,30],[147,151],[119,94],[37,94]]],
+    [[[50,152],[58,104],[83,43],[95,30],[105,40],[145,128]],[[30,80],[165,70]]],
+  ];
+  for (const paths of examples) {
+    for (const radius of [2,4,8,14]) {
+      const ink = extractInk(drawFixture(paths,radius));
+      assert.equal(detectShape(ink), null);
+      assert.equal(classifyInk(ink)?.word, 'A');
+      assert.equal(classifyInk(ink, true)?.word, 'A');
+    }
+  }
+});
+
+test('waits for the crossbar on a paused A and still accepts a closed triangle', () => {
+  const legs = [[51,148],[89,31],[149,148]];
+  for (const radius of [2,4,8,14]) {
+    const ink = extractInk(drawFixture([legs], radius));
+    assert.deepEqual(classifyInk(ink), { incomplete: true });
+  }
+  const closed = extractInk(drawFixture([[...legs,legs[0]]]));
+  assert.equal(classifyInk(closed)?.shape?.name, 'Triangle');
 });
 
 test('detects outlined and crossed five-point stars with uneven tips', () => {
@@ -80,7 +109,9 @@ test('detects outlined and crossed five-point stars with uneven tips', () => {
   outline[4][0] += 7;
   const crossed = [0,4,8,2,6,0].map(i => outline[i]);
   for (const path of [[...outline,outline[0]], crossed]) {
-    assert.equal(detectShape(extractInk(drawFixture([path],4))), 'Star');
+    for (const radius of [2,4,8,14]) {
+      assert.equal(classifyInk(extractInk(drawFixture([path],radius)))?.shape?.name, 'Star');
+    }
   }
 });
 

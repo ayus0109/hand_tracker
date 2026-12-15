@@ -774,10 +774,12 @@ function queueStroke(points) {
     bottom = Math.max(bottom, Math.ceil(y + pad));
   }
   const prev = inkGroup;
+  const gapX = prev?.incomplete ? 0 : 64;
+  const gapY = prev?.incomplete ? 0 : 30;
   let before = STATE.undoStack.at(-1);
   if (prev && prev.color === STATE.color && prev.size === STATE.size &&
-      left <= prev.right + 64 && right >= prev.left - 64 &&
-      top <= prev.bottom + 30 && bottom >= prev.top - 30) {
+      left <= prev.right + gapX && right >= prev.left - gapX &&
+      top <= prev.bottom + gapY && bottom >= prev.top - gapY) {
     left = Math.min(prev.left, left);
     right = Math.max(prev.right, right);
     top = Math.min(prev.top, top);
@@ -812,14 +814,14 @@ function correctInk() {
   const ink = InkRecognition.extractInk(pixels);
   if (!ink || Math.max(ink.width, ink.height) < 16) return;
   const box = { ...group, x: left + ink.left, y: top + ink.top, w: ink.width, h: ink.height };
-  const shape = InkRecognition.fitShape(ink);
-  if (!lettersOnly && shape) return replaceInk(box, shape);
-  if (lettersOnly && shape?.name === 'Circle or oval') return replaceInk(box, null, 'O');
-  if (lettersOnly && shape?.name === 'Line' && ink.height > 3 * ink.width) return replaceInk(box, null, 'I');
-  if (lettersOnly || ink.width <= ink.height * 1.35) {
-    const letter = InkRecognition.readLetter(ink);
-    if (letter && (lettersOnly || letter.probability >= .5)) return replaceInk(box, null, letter.text);
+  const result = InkRecognition.classifyInk(ink, lettersOnly);
+  if (result?.incomplete) {
+    // Keep the original snapshot across a pause before the crossbar.
+    inkGroup = { ...group, incomplete: true };
+    recognitionTimer = setTimeout(() => { inkGroup = null; }, 5000);
+    return;
   }
+  if (result) return replaceInk(box, result.shape, result.word);
   if (location.protocol === 'file:') return;
   const request = { ink, box };
   if (handwritingJob) pendingRead = request;
@@ -857,9 +859,10 @@ const letterPaths = {
   Z: 'M0 0H70L0 100H70',
 };
 
-function replaceInk({ before, color, size, x, y, w, h }, shape, word) {
+function replaceInk({ before, color, size, x, y, w, h, left, top, right, bottom }, shape, word) {
   pushUndoState();
-  drawCtx.putImageData(before, 0, 0, x, y, w, h);
+  // Restore the padded stroke area, including faint pixels outside the thresholded mask.
+  drawCtx.putImageData(before, 0, 0, left, top, right - left, bottom - top);
   drawCtx.save();
   drawCtx.translate(x + w / 2, y + h / 2);
   drawCtx.strokeStyle = drawCtx.fillStyle = color;

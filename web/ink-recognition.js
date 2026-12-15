@@ -173,6 +173,76 @@
     return nearOutline >= 0.85 * points.length && sectors.size >= 22;
   }
 
+  // An overlong crossbar gives an A the same five outer tips as a star.
+  // Follow the two legs from the apex to the feet, independently of the bar.
+  function matchCapitalA({ mask, width, height }) {
+    if (height < 26 || width < .3 * height || width > 1.65 * height) return null;
+    function runs(y) {
+      const spans = [];
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        if (!mask[row + x]) continue;
+        const start = x;
+        while (x + 1 < width && mask[row + x + 1]) x++;
+        spans.push([start, x]);
+      }
+      return spans;
+    }
+    const top = Math.round(.12 * height);
+    const peak = runs(top);
+    // One foot often ends higher than the other when the pen is lifted in air.
+    let base = Math.round(.85 * height);
+    while (base > .73 * height && runs(base).length === 1) base--;
+    const feet = runs(base);
+    if (!peak.length || feet.length !== 2) return null;
+    const left = (feet[0][0] + feet[0][1]) / 2;
+    const right = (feet[1][0] + feet[1][1]) / 2;
+    const span = right - left;
+    const apex = (peak[0][0] + peak.at(-1)[1]) / 2;
+    if (span < .38 * width || apex < left + .18 * span || apex > right - .18 * span ||
+        peak.at(-1)[1] - peak[0][0] > .72 * span ||
+        feet[1][0] - feet[0][1] < .42 * span) return null;
+
+    let supported = 0, extra = 0, barStart = -1, barEnd = -1;
+    // A closed bottom edge belongs to a triangle, even before a bar is added.
+    const lowerCenter = Math.round((left + right) / 2);
+    for (let y = base; y < height; y++) {
+      if (mask[y * width + lowerCenter]) return null;
+    }
+    const tolerance = .16 * span;
+    for (let y = base; y >= top; y--) {
+      const t = (y - top) / (base - top);
+      const a = apex + (left - apex) * t, b = apex + (right - apex) * t;
+      const row = runs(y);
+      const near = x => row.some(([lo, hi]) => lo <= x + tolerance && hi >= x - tolerance);
+      if (near(a) && near(b)) supported++;
+      if (y < height * .32) continue;
+      const middle = Math.round((a + b) / 2);
+      if (mask[y * width + middle] && (barStart < 0 || barStart === y + 1)) {
+        if (barEnd < 0) barEnd = y;
+        barStart = y;
+      }
+      if (row.length > 2) extra++;
+    }
+    if (supported < .88 * (base - top + 1) || extra > height * .09) return null;
+    // Thick strokes near the apex can merge above the actual crossbar.
+    const strokeWidth = Math.max(...feet.map(([lo, hi]) => hi - lo + 1));
+    if (barEnd < .35 * height + .2 * strokeWidth) return 'open';
+    if (barEnd - barStart > .24 * height || barEnd > .8 * height) return null;
+    // A sloping crossbar can occupy several rows. Check its horizontal reach.
+    const barY = (barStart + barEnd) / 2;
+    const center = apex + ((left + right) / 2 - apex) * (barY - top) / (base - top);
+    const reach = .35 * span * barY / base;
+    for (let x = Math.round(center - reach); x <= center + reach; x++) {
+      let found = false;
+      for (let y = barStart - Math.ceil(.04 * height); y <= barEnd + .04 * height; y++) {
+        if (mask[y * width + x]) { found = true; break; }
+      }
+      if (!found) return null;
+    }
+    return 'complete';
+  }
+
   // Both a pentagram and an outlined star have five inward bends near the
   // intersections of the hull's diagonals. A pentagon has no ink there.
   function fitsStar(points, tips, diagonal) {
@@ -185,6 +255,12 @@
     let bends = 0;
     for (let i = 0; i < 5; i++) {
       const a = tips[i], b = tips[(i + 1) % 5];
+      // Each tip needs two arms. A crossbar end or a lone leg has just one.
+      for (const j of [2, 3]) {
+        const other = tips[(i + j) % 5];
+        const probe = { x: .74 * a.x + .26 * other.x, y: .74 * a.y + .26 * other.y };
+        if (!points.some(p => squaredDistance(p, probe) < (diagonal * .05) ** 2)) return false;
+      }
       const mid = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
       const inset = { x: (mid.x + center.x) / 2, y: (mid.y + center.y) / 2 };
       if (points.some(p => squaredDistance(p, inset) < tolerance ** 2)) bends++;
@@ -195,7 +271,7 @@
     return matches.length > points.length * .86;
   }
 
-  function fitShape(ink) {
+  function findShape(ink) {
     if (Math.max(ink.width, ink.height) < 26) return null;
     const { points, width, height } = sampleInk(ink);
     if (points.length < 12) return null;
@@ -224,6 +300,10 @@
     }
     if (fitsOval(points, width, height)) return { name: 'Circle or oval' };
     return null;
+  }
+
+  function fitShape(ink) {
+    return matchCapitalA(ink) ? null : findShape(ink);
   }
 
   function detectShape(ink) {
@@ -287,7 +367,23 @@
     return { text: String.fromCharCode(65 + scores.indexOf(best)), probability };
   }
 
-  const recognition = { extractInk, detectShape, fitShape, handwritingImage, readLetter };
+  // Resolve overlapping letter/shape candidates before the slower word reader.
+  function classifyInk(ink, lettersOnly = false) {
+    const capitalA = matchCapitalA(ink);
+    if (capitalA === 'complete') return { word: 'A' };
+    if (capitalA === 'open') return { incomplete: true };
+    const shape = findShape(ink);
+    if (!lettersOnly && shape) return { shape };
+    if (lettersOnly && shape?.name === 'Circle or oval') return { word: 'O' };
+    if (lettersOnly && shape?.name === 'Line' && ink.height > 3 * ink.width) return { word: 'I' };
+    if (lettersOnly || ink.width <= ink.height * 1.35) {
+      const letter = readLetter(ink);
+      if (letter && (lettersOnly || letter.probability >= .5)) return { word: letter.text };
+    }
+    return null;
+  }
+
+  const recognition = { extractInk, detectShape, fitShape, handwritingImage, readLetter, classifyInk };
   if (typeof module === 'object' && module.exports) module.exports = recognition;
   else window.InkRecognition = recognition;
 }());
