@@ -27,6 +27,108 @@ function drawFixture(paths, strokeRadius = 3) {
   return { data, width, height };
 }
 
+// Hand-entered block letter strokes, separate from the clean output glyphs.
+const capitals = {
+  A: [[[10,100],[43,1],[81,99]],[[14,61],[78,59]]],
+  B: [[[7,100],[6,4],[47,3],[65,12],[68,29],[60,42],[42,49],[9,49]],
+      [[40,49],[65,54],[74,69],[71,86],[53,98],[7,99]]],
+  C: [[[76,15],[61,4],[38,2],[17,10],[6,31],[4,67],[19,90],[38,99],[61,96],[76,83]]],
+  D: [[[6,99],[5,3],[41,4],[61,13],[75,37],[75,64],[61,85],[42,97],[6,99]]],
+  E: [[[76,4],[8,4],[7,99],[78,99]],[[7,49],[62,48]]],
+  F: [[[75,4],[7,3],[6,100]],[[7,47],[64,48]]],
+  G: [[[73,18],[58,4],[30,3],[13,13],[4,38],[6,72],[24,95],[48,99],[73,86],[74,55],[43,55]]],
+  H: [[[6,3],[7,98]],[[73,1],[74,99]],[[5,51],[74,49]]],
+  I: [[[12,2],[68,3]],[[40,3],[39,98]],[[11,98],[69,98]]],
+  J: [[[16,4],[79,4]],[[62,5],[61,76],[55,92],[39,99],[23,97],[8,82]]],
+  K: [[[7,3],[6,99]],[[72,3],[8,56]],[[31,38],[78,99]]],
+  L: [[[8,2],[7,99],[75,98]]],
+  M: [[[5,99],[6,2],[43,66],[78,3],[80,100]]],
+  N: [[[7,99],[5,2],[76,98],[76,1]]],
+  O: [[[42,2],[22,6],[8,24],[4,51],[10,77],[24,95],[46,99],[67,86],[76,58],[73,30],[60,9],[42,2]]],
+  P: [[[5,99],[5,3],[47,3],[64,10],[71,26],[68,39],[54,52],[6,54]]],
+  Q: [[[42,2],[18,9],[5,34],[7,65],[19,86],[42,92],[65,84],[74,62],[73,28],[60,8],[42,2]],[[49,67],[84,102]]],
+  R: [[[6,100],[6,3],[43,3],[62,7],[72,25],[66,42],[48,51],[6,52]],[[39,52],[78,99]]],
+  S: [[[72,14],[56,3],[29,3],[12,11],[8,29],[19,42],[61,55],[74,69],[69,86],[55,97],[28,98],[7,85]]],
+  T: [[[3,4],[80,3]],[[41,4],[40,100]]],
+  U: [[[6,3],[7,70],[14,89],[32,99],[55,97],[71,82],[74,64],[75,1]]],
+  V: [[[5,3],[41,99],[78,2]]],
+  W: [[[3,2],[24,100],[46,40],[69,99],[89,1]]],
+  X: [[[6,3],[74,100]],[[73,2],[7,100]]],
+  Y: [[[5,3],[42,51],[77,2]],[[42,51],[41,99]]],
+  Z: [[[5,3],[76,3],[6,98],[79,98]]],
+};
+
+function letterFixture(paths, slant = 0) {
+  return paths.map(path => path.map(([x,y]) => [42 + 1.3*x + slant*(50-y), 20 + 1.35*y]));
+}
+
+function regularShape(n, radius = 69) {
+  return Array.from({length:n+1}, (_,i) =>
+    [110+radius*Math.sin(i*2*Math.PI/n),90-radius*Math.cos(i*2*Math.PI/n)]);
+}
+
+const shapes = {
+  Line: [[[42,142],[166,36]]],
+  Arrow: [[[27,90],[190,90]],[[153,60],[190,90],[153,120]]],
+  Triangle: [[[45,150],[109,28],[175,150],[45,150]]],
+  Rectangle: [[[35,35],[181,35],[181,144],[35,144],[35,35]]],
+  Diamond: [regularShape(4)],
+  Pentagon: [regularShape(5)],
+  Hexagon: [regularShape(6)],
+  'Circle or oval': [regularShape(72)],
+  Star: [[0,2,4,1,3,0].map(i => regularShape(5)[i])],
+};
+
+test('default mode recognizes block capitals A-Z with slant and all pen sizes', () => {
+  assert.equal(Object.keys(capitals).join(''), 'ABCDEFGHIJKLMNOPQRSTUVWXYZ');
+  for (const [letter, paths] of Object.entries(capitals)) {
+    for (const slant of [0, -.12, .12]) {
+      for (const radius of [2, 4, 8, 14]) {
+        const ink = extractInk(drawFixture(letterFixture(paths, slant), radius));
+        assert.equal(classifyInk(ink, false, radius * 2)?.word, letter,
+          letter + ' at slant ' + slant + ', radius ' + radius);
+      }
+    }
+  }
+});
+
+test('automatic shapes survive all four pen widths', () => {
+  for (const [name, paths] of Object.entries(shapes)) {
+    for (const radius of [2, 4, 8, 14]) {
+      const ink = extractInk(drawFixture(paths, radius));
+      assert.equal(classifyInk(ink, false, radius * 2)?.shape?.name, name, name + ' radius ' + radius);
+    }
+  }
+});
+
+test('a wide oval stays a shape alongside a taller letter O', () => {
+  const oval = regularShape(72).map(([x,y]) => [x,90+(y-90)*.64]);
+  for (const radius of [2,4,8,14]) {
+    const ink = extractInk(drawFixture([oval],radius));
+    assert.equal(classifyInk(ink,false,radius*2)?.shape?.name, 'Circle or oval');
+    assert.equal(classifyInk(ink,true,radius*2)?.word, 'O');
+  }
+});
+
+test('rounded corners on a diamond do not count as extra sides', () => {
+  const diamond = [[110,20],[179,83],[179,100],[117,159],[41,102],[41,84],[110,20]];
+  const ink = extractInk(drawFixture([diamond], 4));
+  assert.equal(classifyInk(ink, false, 8)?.shape?.name, 'Diamond');
+});
+
+test('arrows point in the drawn direction and stay distinct from T and Y', () => {
+  for (let i = 0; i < 8; i++) {
+    const angle = i * Math.PI / 4;
+    const c = Math.cos(angle), s = Math.sin(angle);
+    const paths = [[[-64,0],[64,0]],[[34,-25],[64,0],[34,25]]].map(path =>
+      path.map(([x,y]) => [110+x*c-y*s,90+x*s+y*c]));
+    const ink = extractInk(drawFixture(paths,4));
+    const arrow = classifyInk(ink,false,8)?.shape;
+    assert.equal(arrow?.name, 'Arrow');
+    assert.ok((arrow.end.x-arrow.start.x)*c + (arrow.end.y-arrow.start.y)*s > .8);
+  }
+});
+
 test('detects open lines, closed triangles, rectangles, and ovals', () => {
   const oval = Array.from({ length: 65 }, (_, i) => {
     const angle = i / 64 * 2 * Math.PI;
@@ -86,6 +188,7 @@ test('recognizes an A with overhanging, slanted or retraced crossbars instead of
       const ink = extractInk(drawFixture(paths,radius));
       assert.equal(detectShape(ink), null);
       assert.equal(classifyInk(ink)?.word, 'A');
+      assert.equal(classifyInk(ink, false, 2*radius)?.word, 'A');
       assert.equal(classifyInk(ink, true)?.word, 'A');
     }
   }

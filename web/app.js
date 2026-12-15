@@ -774,7 +774,12 @@ function queueStroke(points) {
     bottom = Math.max(bottom, Math.ceil(y + pad));
   }
   const prev = inkGroup;
-  const gapX = prev?.incomplete ? 0 : 64;
+  // The two upright strokes of a large H can be farther apart than the
+  // normal word gap. Keep both until the writer adds the crossbar.
+  const stemHeight = prev ? Math.min(prev.bottom - prev.top, bottom - top) : 0;
+  const parallelStems = stemHeight > 0 && Math.max(prev.right - prev.left, right - left) < .4 * stemHeight &&
+    Math.abs(prev.top - top) < .25 * stemHeight && Math.abs(prev.bottom - bottom) < .25 * stemHeight;
+  const gapX = prev?.incomplete ? 0 : parallelStems ? Math.max(64, stemHeight) : 64;
   const gapY = prev?.incomplete ? 0 : 30;
   let before = STATE.undoStack.at(-1);
   if (prev && prev.color === STATE.color && prev.size === STATE.size &&
@@ -814,7 +819,7 @@ function correctInk() {
   const ink = InkRecognition.extractInk(pixels);
   if (!ink || Math.max(ink.width, ink.height) < 16) return;
   const box = { ...group, x: left + ink.left, y: top + ink.top, w: ink.width, h: ink.height };
-  const result = InkRecognition.classifyInk(ink, lettersOnly);
+  const result = InkRecognition.classifyInk(ink, lettersOnly, group.size);
   if (result?.incomplete) {
     // Keep the original snapshot across a pause before the crossbar.
     inkGroup = { ...group, incomplete: true };
@@ -884,6 +889,11 @@ function replaceInk({ before, color, size, x, y, w, h, left, top, right, bottom 
     const scale = Math.min(1, w / metrics.width, h / (metrics.actualBoundingBoxAscent + metrics.actualBoundingBoxDescent));
     drawCtx.scale(scale, scale);
     drawCtx.fillText(word, 0, (metrics.actualBoundingBoxAscent - metrics.actualBoundingBoxDescent) / 2);
+  } else if (shape.name === 'Arrow') {
+    const position = p => ({ x: (2*p.x-1)*a, y: (2*p.y-1)*b });
+    renderShape(drawCtx, position(shape.start), position(shape.end), 'arrow', color, size);
+    drawCtx.restore();
+    return;
   } else if (shape.name === 'Star') {
     for (let i = 0; i < 10; i++) {
       const angle = i * Math.PI / 5;
