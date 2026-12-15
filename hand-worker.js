@@ -10,17 +10,26 @@ async function initialize() {
     return import(runtime + '/vision_bundle.mjs');
   });
   const files = await FilesetResolver.forVisionTasks(runtime + '/wasm');
-  tracker = await HandLandmarker.createFromOptions(files, {
-    baseOptions: {
-      modelAssetPath: new URL('models/hand_lite.task', self.location.href).href,
-      delegate: 'GPU',
-    },
+  const baseOptions = {
+    modelAssetPath: new URL('models/hand_lite.task', self.location.href).href,
+    delegate: 'GPU',
+  };
+  const sharedOptions = {
     runningMode: 'VIDEO',
     numHands: 1,
     minHandDetectionConfidence: 0.55,
     minHandPresenceConfidence: 0.5,
     minTrackingConfidence: 0.5,
-  });
+  };
+  try {
+    tracker = await HandLandmarker.createFromOptions(files, { baseOptions, ...sharedOptions });
+  } catch (gpuError) {
+    // Seamless CPU WASM SIMD fallback when Worker WebGL2 is unavailable.
+    tracker = await HandLandmarker.createFromOptions(files, {
+      baseOptions: { ...baseOptions, delegate: 'CPU' },
+      ...sharedOptions,
+    });
+  }
   self.postMessage({ ready: true });
 }
 

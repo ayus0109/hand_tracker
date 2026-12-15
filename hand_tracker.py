@@ -6,6 +6,7 @@ finger status detection, and gesture classification.
 
 import math
 import os
+import time
 import urllib.request
 import cv2
 import numpy as np
@@ -69,7 +70,7 @@ class HandTracker:
         base_options = python.BaseOptions(model_asset_path=self.model_path)
         options = vision.HandLandmarkerOptions(
             base_options=base_options,
-            running_mode=vision.RunningMode.IMAGE,
+            running_mode=vision.RunningMode.VIDEO,
             num_hands=num_hands,
             min_hand_detection_confidence=min_detection_confidence,
             min_hand_presence_confidence=min_detection_confidence,
@@ -77,9 +78,11 @@ class HandTracker:
         )
         self.detector = vision.HandLandmarker.create_from_options(options)
 
-        # Smoothed coordinates for index finger tip
+        # Float One Euro Filter state for index finger tip smoothing
         self.smooth_index_tip = None
         self.prev_raw_index = None
+        self._tip_filter_state = None
+        self._last_video_ts_ms = 0
         self.pinch_to_draw = config.PINCH_TO_DRAW_DEFAULT
         self.z_touch_enabled = False
 
@@ -114,10 +117,14 @@ class HandTracker:
         frame_rgb = cv2.cvtColor(frame_bgr, cv2.COLOR_BGR2RGB)
         mp_image = mp.Image(image_format=mp.ImageFormat.SRGB, data=frame_rgb)
 
-        result = self.detector.detect(mp_image)
+        now_ms = int(time.perf_counter() * 1000)
+        ts_ms = max(self._last_video_ts_ms + 1, now_ms)
+        self._last_video_ts_ms = ts_ms
+        result = self.detector.detect_for_video(mp_image, ts_ms)
 
         if not result.hand_landmarks or len(result.hand_landmarks) == 0:
             self.smooth_index_tip = None
+            self._tip_filter_state = None
             return {
                 "detected": False,
                 "landmarks": None,
@@ -264,31 +271,51 @@ class HandTracker:
 
         return "NONE"
 
+    @staticmethod
+    def _filter_alpha(cutoff, dt):
+        tau = 1.0 / (2.0 * math.pi * cutoff)
+        return 1.0 / (1.0 + tau / dt)
+
     def _smooth_coordinates(self, raw_point, is_drawing):
         """
-        Applies adaptive Exponential Moving Average (EMA) to prevent hand tremor
-        while maintaining zero lag during fast movement.
+        Applies a per-axis floating-point One Euro Filter with stationary micro-tremor
+        suppression so slow writing stays smooth without lag during fast sweeps.
         """
-        if self.smooth_index_tip is None:
+        now = time.perf_counter()
+        if self.smooth_index_tip is None or self._tip_filter_state is None:
+            self._tip_filter_state = {
+                "x": float(raw_point[0]),
+                "y": float(raw_point[1]),
+                "dx": 0.0,
+                "dy": 0.0,
+                "time": now,
+            }
             self.smooth_index_tip = raw_point
             return raw_point
 
-        prev_x, prev_y = self.smooth_index_tip
-        curr_x, curr_y = raw_point
+        st = self._tip_filter_state
+        dt = min(0.1, max(0.004, now - st["time"]))
+        st["time"] = now
 
-        # Speed of motion
-        distance = math.hypot(curr_x - prev_x, curr_y - prev_y)
+        # Subtle stationary tremor deadband so hovering cursor does not jitter
+        if math.hypot(raw_point[0] - st["x"], raw_point[1] - st["y"]) < 1.3:
+            return self.smooth_index_tip
 
-        # Dynamic alpha: when moving fast, trust raw point more (responsive)
-        base_alpha = config.SMOOTHING_ALPHA_DRAW if is_drawing else config.SMOOTHING_ALPHA_HOVER
-        speed_boost = min(0.45, distance / 120.0)
-        alpha = min(0.95, base_alpha + speed_boost)
+        min_cutoff = 1.3 if is_drawing else 2.2
+        beta = 0.025 if is_drawing else 0.04
+        a_d = self._filter_alpha(2.0, dt)
 
-        smooth_x = int(alpha * curr_x + (1.0 - alpha) * prev_x)
-        smooth_y = int(alpha * curr_y + (1.0 - alpha) * prev_y)
+        for key, d_key, val in (("x", "dx", raw_point[0]), ("y", "dy", raw_point[1])):
+            raw_vel = (float(val) - st[key]) / dt
+            st[d_key] = a_d * raw_vel + (1.0 - a_d) * st[d_key]
+            cutoff = min_cutoff + beta * abs(st[d_key])
+            a_x = self._filter_alpha(cutoff, dt)
+            st[key] = a_x * float(val) + (1.0 - a_x) * st[key]
 
+        smooth_x = int(round(st["x"]))
+        smooth_y = int(round(st["y"]))
         self.smooth_index_tip = (smooth_x, smooth_y)
-        return (smooth_x, smooth_y)
+        return self.smooth_index_tip
 
     def draw_hand_skeleton(self, frame_bgr, landmarks, draw_color=(0, 240, 255), joint_color=(255, 255, 255)):
         """Renders an aesthetic glowing hand skeleton on the frame."""

@@ -141,3 +141,93 @@ test('slow detection uses only the latest frame and releases the camera on stop'
   assert.equal(stopped, true);
   assert.equal(video.srcObject, null);
 });
+
+test('slow curved writing glides cleanly under One Euro hysteresis without staircase stalling', () => {
+  const sandbox = {};
+  vm.runInNewContext(fs.readFileSync('web/hand-input.js', 'utf8'), sandbox);
+  let pt = sandbox.stabilizeTip(null, { x: 400, y: 400 }, 1600, 1000, 0);
+  let errSq = 0;
+  for (let i = 1; i <= 90; i++) {
+    const theta = i * 0.04;
+    const tx = 340 + 60 * Math.cos(theta);
+    const ty = 400 + 60 * Math.sin(theta);
+    pt = sandbox.stabilizeTip(pt, {
+      x: tx + 1.2 * Math.sin(i * 2.1),
+      y: ty + 1.2 * Math.cos(i * 2.7),
+    }, 1600, 1000, i * 16.6);
+    errSq += (pt.x - tx) ** 2 + (pt.y - ty) ** 2;
+  }
+  const slowCircleRmse = Math.sqrt(errSq / 90);
+  assert.ok(slowCircleRmse < 5.0, `expected smooth slow curve RMSE < 5.0px, got ${slowCircleRmse.toFixed(2)}`);
+});
+
+test('corner-preserving splines curve arcs, keep sharp turns crisp, and reject 1-frame draw glitches', () => {
+  const ops = [];
+  const noop = () => {};
+  const ctxMock = {
+    save: noop, restore: noop, clearRect: noop, drawImage: noop, strokeRect: noop,
+    beginPath: noop, stroke: noop, fill: noop, arc: noop, scale: noop, translate: noop,
+    moveTo: (x, y) => ops.push(['M', x, y]),
+    lineTo: (x, y) => ops.push(['L', x, y]),
+    quadraticCurveTo: (cx, cy, x, y) => ops.push(['Q', cx, cy, x, y]),
+    fillRect: noop, setLineDash: noop,
+  };
+  const elMock = {
+    width: 1280, height: 720, classList: { toggle: noop, add: noop, remove: noop },
+    style: {}, addEventListener: noop, setAttribute: noop, hasAttribute: () => true,
+    querySelectorAll: () => [],
+    getBoundingClientRect: () => ({ bottom: 60 }),
+    getContext: () => ctxMock,
+  };
+  const appCode = fs.readFileSync('web/app.js', 'utf8')
+    .replace('requestAnimationFrame(mainVfxLoop);', '')
+    .replace('window.addEventListener(\'DOMContentLoaded\',', 'if (false) window.addEventListener(\'DOMContentLoaded\',');
+  const sandbox = {
+    localStorage: { getItem: () => null, setItem: noop },
+    document: {
+      documentElement: { style: { setProperty: noop } },
+      fonts: { ready: Promise.resolve() },
+      getElementById: () => elMock,
+      querySelector: () => elMock,
+      querySelectorAll: () => [],
+      createElement: () => elMock,
+    },
+    ResizeObserver: class { observe() {} disconnect() {} },
+    Image: class {},
+    window: { innerWidth: 1280, innerHeight: 720, addEventListener: noop },
+    innerWidth: 1280, innerHeight: 720,
+    requestAnimationFrame: () => 0,
+    performance, setTimeout, clearTimeout, Math, JSON, Number, Boolean, Array, Object, Uint32Array,
+  };
+  sandbox.globalThis = sandbox;
+  vm.runInNewContext(
+    appCode + '\nglobalThis.__testApi = { STATE, drawSmoothStrokeSegment, stabilizeGestureState };',
+    sandbox
+  );
+  const { STATE, drawSmoothStrokeSegment, stabilizeGestureState } = sandbox.globalThis.__testApi;
+
+  // Smooth curve -> quadraticCurveTo runs during stroke
+  STATE.strokeInProgress = true;
+  const arc = [{ x: 100, y: 100 }, { x: 130, y: 105 }, { x: 160, y: 120 }, { x: 185, y: 145 }];
+  for (let i = 1; i < arc.length; i++) {
+    drawSmoothStrokeSegment(arc.slice(0, i + 1), '#3B5BFD', 6, false, false);
+  }
+  assert.ok(ops.some(op => op[0] === 'Q'), 'curved strokes must render quadratic Bezier segments live');
+
+  // Sharp 90-deg corner -> lineTo preserves exact corner vertex
+  ops.length = 0;
+  const corner = [{ x: 200, y: 100 }, { x: 200, y: 180 }, { x: 280, y: 180 }];
+  drawSmoothStrokeSegment(corner.slice(0, 2), '#3B5BFD', 6, false, false);
+  drawSmoothStrokeSegment(corner, '#3B5BFD', 6, false, false);
+  assert.ok(ops.some(op => op[0] === 'L' && op[1] === 200 && op[2] === 180), '90-degree corners must stay sharp');
+
+  // Gesture hysteresis -> preserves DRAW across single glitch frame without altering poses
+  STATE.currentGesture = 'NONE';
+  assert.equal(stabilizeGestureState('DRAW', 0.85), 'DRAW');
+  STATE.currentGesture = 'DRAW';
+  assert.equal(stabilizeGestureState('NONE', 0.9), 'DRAW');
+  STATE.currentGesture = stabilizeGestureState('NONE', 0.9);
+  assert.equal(STATE.currentGesture, 'NONE');
+  assert.equal(stabilizeGestureState('ERASER', 0.95), 'NONE');
+  assert.equal(stabilizeGestureState('ERASER', 0.95), 'ERASER');
+});
