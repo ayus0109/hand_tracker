@@ -1,6 +1,6 @@
-// Both camera paths share one per-axis adaptive One Euro Filter paired with
-// velocity-gated tremor hysteresis so stationary tremor locks cleanly, slow
-// writing glides without staircase stiction, and fast strokes have <4px lag.
+// Per-axis continuous One Euro Filter (Casiez et al., CHI 2012, matching AirPresenter):
+// smoothly attenuates slow/straight-line hand tremor without discrete deadband
+// snapping or quantized jumps, while raising cutoff proportionally with velocity.
 const tipFilterStates = new WeakMap();
 
 function filterAlpha(cutoff, dt) {
@@ -9,53 +9,23 @@ function filterAlpha(cutoff, dt) {
 }
 
 function stepFilterAxis(axis, raw, scale, dt) {
-  const delta = raw - axis.x;
-  const absScaled = Math.abs(delta) / scale;
+  const dx = (raw - axis.x) / dt;
+  const aD = filterAlpha(1.0, dt);
+  const edx = aD * dx + (1 - aD) * axis.dx;
+  axis.dx = edx;
 
-  if (axis.settled) {
-    axis.drift = axis.drift * 0.8 + delta;
-    if (absScaled <= 3.8 && Math.abs(axis.drift) / scale <= 6.2) {
-      return false;
-    }
-    axis.settled = false;
-    axis.drift = 0;
-    axis.quiet = 0;
-  }
-
-  // Subtract micro-tremor floor only while keeping continuous slope for slow arcs
-  const dead = 1.45 * scale;
-  const adjDelta = Math.abs(delta) <= dead ? 0 : delta - Math.sign(delta) * dead;
-
-  // Filtered velocity derivative for One Euro cutoff adaptation
-  const rawVel = adjDelta / dt;
-  const aD = filterAlpha(1.5, dt);
-  axis.dx = aD * rawVel + (1 - aD) * axis.dx;
-
-  const effCutoff = 1.2 + (0.025 / scale) * Math.abs(axis.dx);
-  let aX = filterAlpha(effCutoff, dt);
-  if (absScaled > 7) {
-    const surge = Math.min(0.95, 0.70 + (absScaled - 7) * 0.025);
-    if (surge > aX) aX = surge;
-  }
-  axis.x = axis.x + aX * adjDelta;
-
-  if (absScaled < 1.3 && Math.abs(axis.dx) / scale < 15) {
-    axis.quiet++;
-    if (axis.quiet >= 3) {
-      axis.settled = true;
-      axis.dx = 0;
-    }
-  } else {
-    axis.quiet = 0;
-  }
-  return adjDelta !== 0;
+  // Normalize speed by viewport scale so 720p and 1080p screens feel identical.
+  const cutoff = 1.0 + 0.018 * (Math.abs(edx) / scale);
+  const aX = filterAlpha(cutoff, dt);
+  axis.x = aX * raw + (1 - aX) * axis.x;
+  return axis.x;
 }
 
 function stabilizeTip(previous, point, width, height, timestamp) {
   if (!previous) {
     tipFilterStates.set(point, {
-      ax: { x: point.x, dx: 0, settled: true, quiet: 0, drift: 0 },
-      ay: { x: point.y, dx: 0, settled: true, quiet: 0, drift: 0 },
+      ax: { x: point.x, dx: 0 },
+      ay: { x: point.y, dx: 0 },
       time: typeof timestamp === 'number' ? timestamp : null,
     });
     return point;
@@ -64,25 +34,20 @@ function stabilizeTip(previous, point, width, height, timestamp) {
   let state = tipFilterStates.get(previous);
   if (!state) {
     state = {
-      ax: { x: previous.x, dx: 0, settled: true, quiet: 0, drift: 0 },
-      ay: { x: previous.y, dx: 0, settled: true, quiet: 0, drift: 0 },
+      ax: { x: previous.x, dx: 0 },
+      ay: { x: previous.y, dx: 0 },
       time: typeof timestamp === 'number' ? timestamp : null,
     };
   }
-  let dt = 1 / 60;
+  let dt = 1 / 30;
   if (typeof timestamp === 'number' && state.time !== null) {
-    dt = Math.min(0.1, Math.max(0.004, (timestamp - state.time) / 1000));
+    dt = Math.min(0.1, Math.max(0.012, (timestamp - state.time) / 1000));
   }
   if (typeof timestamp === 'number') state.time = timestamp;
 
-  const movedX = stepFilterAxis(state.ax, point.x, scale, dt);
-  const movedY = stepFilterAxis(state.ay, point.y, scale, dt);
-  if (!movedX && !movedY) return previous;
-
-  const next = {
-    x: movedX ? state.ax.x : previous.x,
-    y: movedY ? state.ay.x : previous.y,
-  };
+  const nx = stepFilterAxis(state.ax, point.x, scale, dt);
+  const ny = stepFilterAxis(state.ay, point.y, scale, dt);
+  const next = { x: nx, y: ny };
   tipFilterStates.set(next, state);
   return next;
 }
@@ -140,12 +105,7 @@ async function startHandInput(video, onResult, onError) {
   video.srcObject = stream;
   let worker, hands, timer;
   let busy = false, fresh = false, stopped = false, switching = false;
-  let previousTime = -1, warmedUp = false, tracking = false, lastTs = 0;
-  let submitted, latest, motion;
-  const patchCanvas = document.createElement('canvas');
-  patchCanvas.width = 192;
-  patchCanvas.height = 108;
-  const patch = patchCanvas.getContext('2d', { willReadFrequently: true });
+  let previousTime = -1, warmedUp = false, lastTs = 0;
 
   function stop() {
     stopped = true;
@@ -170,7 +130,6 @@ async function startHandInput(video, onResult, onError) {
     clearTimeout(timer);
     worker?.terminate();
     worker = null;
-    motion = null;
     const base = 'https://cdn.jsdelivr.net/npm/@mediapipe/hands/';
     await new Promise((resolve, reject) => {
       const script = document.createElement('script');
@@ -205,7 +164,6 @@ async function startHandInput(video, onResult, onError) {
       const timestamp = Math.max(lastTs + 1, Math.round(performance.now()));
       lastTs = timestamp;
       const active = worker;
-      submitted = latest;
       const frame = window.VideoFrame ? new VideoFrame(video) : await createImageBitmap(video);
       if (active !== worker || stopped) return frame.close();
       active.postMessage({ frame, timestamp }, [frame]);
@@ -225,18 +183,6 @@ async function startHandInput(video, onResult, onError) {
       previousTime = video.currentTime;
     }
     if (document.hidden || switching || video.readyState < 2) return;
-    // Reading camera pixels back to the CPU only helps between hand detections.
-    if (worker && tracking) {
-      patch.drawImage(video, 0, 0, 192, 108);
-      latest = patch.getImageData(0, 0, 192, 108);
-      if (motion && performance.now() - motion.time < 140) {
-        const tip = trackPatch(motion.source, latest, motion.tip, motion.previous);
-        if (tip) {
-          motion.previous = tip;
-          onResult({ motionTip: tip, timestamp: performance.now() });
-        } else motion = null;
-      } else motion = null;
-    }
     fresh = true;
     sendLatest();
   }
@@ -259,19 +205,9 @@ async function startHandInput(video, onResult, onError) {
       try {
         if (data.ready) return;
         warmedUp = true;
-        const tip = data.landmarks[0]?.[8];
-        tracking = Boolean(tip);
-        if (!tracking) latest = null;
-        const source = submitted;
-        const caughtUp = tip && source && latest !== source
-          ? trackPatch(source, latest, tip, motion?.previous || tip) : tip;
-        // If a delayed frame can't be matched, retain a recent, nearby
-        // optical position for this update instead of snapping backwards.
-        const recent = motion?.previous;
-        const keepPosition = !caughtUp && tip && recent && performance.now() - motion.time < 140 &&
-          Math.hypot((tip.x - recent.x) * 192, (tip.y - recent.y) * 108) < 9;
-        motion = caughtUp && source ? { source, tip, previous: caughtUp, time: performance.now() } : null;
-        result = { image: video, multiHandLandmarks: data.landmarks, trackedTip: keepPosition ? recent : caughtUp, timestamp: typeof data.timestamp === 'number' ? data.timestamp : performance.now() };
+        const ts = typeof data.timestamp === 'number' ? data.timestamp : performance.now();
+        // Use MediaPipe's direct subpixel landmarks (no coarse 192x108 patch snapping).
+        result = { image: video, multiHandLandmarks: data.landmarks, trackedTip: data.landmarks[0]?.[8], timestamp: ts };
       } finally {
         // Start the newest waiting frame before drawing or taking an undo snapshot.
         busy = false;

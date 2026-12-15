@@ -1041,7 +1041,7 @@ function smoothPoint(rawPoint, timestamp = performance.now()) {
 function appendStrokeSample(point, isHighlighter, isNeon) {
   const pts = STATE.currentStrokePoints;
   const last = pts.at(-1);
-  const minDist = Math.max(2.4, Math.min(4.2, Math.hypot(innerWidth, innerHeight) / 560));
+  const minDist = Math.max(3.5, Math.min(5.0, Math.hypot(innerWidth, innerHeight) / 480));
   if (last && Math.hypot(point.x - last.x, point.y - last.y) < minDist) {
     // Keep the live tail moving smoothly to the cursor while spacing spline knots
     // (as in AirPresenter) to eliminate jagged micro-segments on slow strokes.
@@ -1081,8 +1081,8 @@ function stabilizeGestureState(rawGesture, confidence = 1) {
   }
 
   let required = 1;
-  if (rawGesture === 'ERASER') required = 2;
-  else if (curr === 'DRAW' && rawGesture !== 'PINCH') required = 2;
+  if (rawGesture === 'ERASER') required = 3;
+  else if (curr === 'DRAW' && rawGesture !== 'PINCH') required = 4;
   else if (rawGesture === 'DRAW' && confidence < 0.70) required = 2;
 
   if (STATE.candidateCount >= required) {

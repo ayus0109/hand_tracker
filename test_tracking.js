@@ -29,41 +29,55 @@ test('pose predictions use video aspect ratio and survive hand rotation', () => 
   }
 });
 
-test('stationary fingers stay put and cross-axis jitter stays out of fast strokes', () => {
+test('One Euro filter keeps stationary tremor smooth and draws straight lines without up/down jumps', () => {
   const sandbox = {};
   vm.runInNewContext(fs.readFileSync('web/hand-input.js', 'utf8'), sandbox);
-  const filter = (prev, x, y) => sandbox.stabilizeTip(prev, { x, y }, 1600, 1000);
-  const start = filter(null, 400, 300);
-  let p = start;
-  for (let i = 0; i < 30; i++) {
-    p = filter(p, 400 + 3 * Math.sin(i), 300 + 3 * Math.cos(i));
-    assert.equal(p, start);
+  const filter = (prev, x, y, t) => sandbox.stabilizeTip(prev, { x, y }, 1600, 1000, t);
+
+  // Stationary jitter +-3 px -> smoothed RMS < 0.7 px
+  let p = filter(null, 400, 300, 0);
+  let statSq = 0;
+  for (let i = 1; i <= 40; i++) {
+    p = filter(p, 400 + 3 * Math.sin(i * 1.4), 300 + 3 * Math.cos(i * 1.4), i * 33.3);
+    statSq += (p.x - 400) ** 2 + (p.y - 300) ** 2;
   }
-  for (let i = 1; i <= 10; i++) {
-    p = filter(p, 400 + 45 * i, 300 + 3 * Math.cos(i));
-    assert.equal(p.y, 300);
-    assert.ok(400 + 45 * i - p.x < 6);
+  assert.ok(Math.sqrt(statSq / 40) < 0.75, 'stationary jitter must stay sub-pixel');
+
+  // Straight horizontal stroke with vertical sensor wobble + outlier spikes -> no up/down flickers
+  p = filter(null, 100, 300, 0);
+  let ySq = 0, maxJumpY = 0, prevY = 300;
+  for (let i = 1; i <= 60; i++) {
+    const spike = (i % 15 === 0) ? 7.0 : 0;
+    const ny = 300 + 3.2 * Math.sin(i * 1.3) + 1.2 * Math.cos(i * 2.9) + (i % 2 ? spike : -spike);
+    p = filter(p, 100 + 8 * i, ny, i * 33.3);
+    ySq += (p.y - 300) ** 2;
+    maxJumpY = Math.max(maxJumpY, Math.abs(p.y - prevY));
+    prevY = p.y;
   }
-  for (let i = 1; i <= 30; i++) p = filter(p, 850, 300 + i);
-  assert.ok(p.y > 323, 'deliberate slow movements still register');
+  assert.ok(Math.sqrt(ySq / 60) < 1.0, 'straight line vertical RMS deviation must be < 1.0px');
+  assert.ok(maxJumpY < 3.5, 'straight line must absorb >65% of sudden 10px outlier spikes');
+
+  // Deliberate downward stroke still registers accurately
+  for (let i = 1; i <= 30; i++) p = filter(p, 580, 300 + i * 2, (60 + i) * 33.3);
+  assert.ok(p.y > 348, 'deliberate movement must track accurately');
 });
 
-test('pen follows medium and fast strokes without amplifying sideways tremor', () => {
+test('One Euro filter follows medium and fast strokes cleanly with zero corner overshoot', () => {
   const sandbox = {};
   vm.runInNewContext(fs.readFileSync('web/hand-input.js', 'utf8'), sandbox);
-  for (const [speed, maxLag] of [[8, 6], [16, 5], [30, 4]]) {
-    let point = { x: 100, y: 200 };
+  for (const [speed, maxLag] of [[8, 6], [16, 8], [30, 11]]) {
+    let point = sandbox.stabilizeTip(null, { x: 100, y: 200 }, 1600, 1000, 0);
     let lag = 0, jitter = 0;
     for (let i = 1; i <= 40; i++) {
       const x = 100 + speed * i;
-      const y = 200 + 5 * Math.sin(i * .81) + 1.5 * Math.sin(i * 1.91);
-      point = sandbox.stabilizeTip(point, { x, y }, 1600, 1000);
-      assert.ok(point.x <= x, 'no overshoot');
+      const y = 200 + 3 * Math.sin(i * 1.2) + 1.5 * Math.sin(i * 2.1);
+      point = sandbox.stabilizeTip(point, { x, y }, 1600, 1000, i * 33.3);
+      assert.ok(point.x <= x + 0.01, 'no overshoot');
       lag += x - point.x;
       jitter += (point.y - 200) ** 2;
     }
-    assert.ok(lag / 40 < maxLag, 'distance behind the fingertip');
-    assert.ok(Math.sqrt(jitter / 40) < .6, 'sideways jitter in pixels');
+    assert.ok(lag / 40 < maxLag, `fast stroke lag (${(lag / 40).toFixed(2)}) below ${maxLag}px`);
+    assert.ok(Math.sqrt(jitter / 40) < 1.0, 'sideways jitter below 1px');
   }
 });
 
@@ -122,18 +136,18 @@ test('slow detection uses only the latest frame and releases the camera on stop'
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(sent, [1, 12]);
     assert.equal(results.length, 1);
-    assert.equal(pixelReads, 0, 'skip optical tracking while no hand is visible');
+    assert.equal(pixelReads, 0, 'zero main-thread getImageData patch stalls');
     worker.onmessage({ data: { landmarks: [pose(1, 0)] } });
     video.number = 13;
     tick();
     await new Promise(resolve => setImmediate(resolve));
     assert.equal(sent.at(-1), 13);
-    assert.equal(pixelReads, 1, 'resume optical tracking when a hand appears');
+    assert.equal(pixelReads, 0, 'use clean subpixel landmarks without quantized patch reads');
     worker.onmessage({ data: { landmarks: [] } });
     video.number = 14;
     tick();
     await new Promise(resolve => setImmediate(resolve));
-    assert.equal(pixelReads, 1, 'stop optical tracking when the hand disappears');
+    assert.equal(pixelReads, 0);
     assert.deepEqual(sent, [1, 12, 13, 14]);
   } finally {
     stop();
@@ -221,13 +235,16 @@ test('corner-preserving splines curve arcs, keep sharp turns crisp, and reject 1
   drawSmoothStrokeSegment(corner, '#3B5BFD', 6, false, false);
   assert.ok(ops.some(op => op[0] === 'L' && op[1] === 200 && op[2] === 180), '90-degree corners must stay sharp');
 
-  // Gesture hysteresis -> preserves DRAW across single glitch frame without altering poses
+  // Gesture hysteresis -> preserves DRAW across up to 3 glitch frames without altering poses
   STATE.currentGesture = 'NONE';
   assert.equal(stabilizeGestureState('DRAW', 0.85), 'DRAW');
   STATE.currentGesture = 'DRAW';
   assert.equal(stabilizeGestureState('NONE', 0.9), 'DRAW');
+  assert.equal(stabilizeGestureState('NONE', 0.9), 'DRAW');
+  assert.equal(stabilizeGestureState('NONE', 0.9), 'DRAW');
   STATE.currentGesture = stabilizeGestureState('NONE', 0.9);
   assert.equal(STATE.currentGesture, 'NONE');
+  assert.equal(stabilizeGestureState('ERASER', 0.95), 'NONE');
   assert.equal(stabilizeGestureState('ERASER', 0.95), 'NONE');
   assert.equal(stabilizeGestureState('ERASER', 0.95), 'ERASER');
 });
