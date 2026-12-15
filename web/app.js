@@ -14,6 +14,8 @@ const CONFIG = {
   maxHistoryStates: 30,
   wandFadeDurationMs: 1200,
   particleMaxCount: 160,
+  dropoutGraceMs: 110,
+  maxDropoutFrames: 2,
 };
 
 const STATE = {
@@ -29,13 +31,20 @@ const STATE = {
   rawIndexTip: null,
   smoothIndexTip: null,
   prevPoint: null,
-  currentStrokePoints: [], // for Bézier smoothing
+  lastCommittedPoint: null,
+  pendingTail: null,
+  currentStrokePoints: [], // for corner-preserving Bézier spline smoothing
   shapeStartPoint: null,
   isDrawingShape: false,
 
-  // Gesture State
+  // Gesture State & Temporal Hysteresis
   currentGesture: 'NONE', // 'DRAW', 'SELECT', 'ERASER', 'PINCH', 'FIST'
+  gestureCandidate: 'NONE',
+  gestureCandidateFrames: 0,
   fingersUp: [false, false, false, false, false], // [Thumb, Index, Middle, Ring, Pinky]
+  lastHandSeenAt: 0,
+  missedHandFrames: 0,
+  pendingJumpTip: null,
 
   // Dwell timer
   hoveredElement: null,
@@ -47,15 +56,23 @@ const STATE = {
   pinchToDraw: false,
   mousePoint: null,
 
-  // History Stack
+  // History Stack (offscreen GPU canvas snapshots)
   undoStack: [],
   redoStack: [],
   strokeInProgress: false,
 
-  // Performance Telemetry
+  // Performance Telemetry (honest separation: detection FPS vs render FPS)
   fps: 0,
   fpsStart: 0,
   fpsFrames: 0,
+  telemetry: {
+    detectionFps: 0,
+    renderFps: 0,
+    avgLatencyMs: 0,
+    avgInferenceMs: 0,
+    avgJitterPx: 0,
+    delegate: 'GPU',
+  },
   cameraActive: false,
 };
 
@@ -519,14 +536,21 @@ function showToast(msg, icon = '✨', duration = 2400) {
 }
 
 // =========================================================
-// History Stack (Undo & Redo)
+// History Stack (Zero-Stall Offscreen Canvas Snapshots)
 // =========================================================
+function captureCanvasSnapshot() {
+  const snap = document.createElement('canvas');
+  snap.width = drawingCanvas.width;
+  snap.height = drawingCanvas.height;
+  snap.getContext('2d').drawImage(drawingCanvas, 0, 0);
+  return snap;
+}
+
 function pushUndoState() {
   if (STATE.undoStack.length >= CONFIG.maxHistoryStates) {
     STATE.undoStack.shift();
   }
-  const imgData = drawCtx.getImageData(0, 0, drawingCanvas.width, drawingCanvas.height);
-  STATE.undoStack.push(imgData);
+  STATE.undoStack.push(captureCanvasSnapshot());
   STATE.redoStack = [];
 }
 
@@ -536,10 +560,10 @@ function undo() {
     showToast('Nothing to undo', '⚠️');
     return;
   }
-  const currData = drawCtx.getImageData(0, 0, drawingCanvas.width, drawingCanvas.height);
-  STATE.redoStack.push(currData);
-  const prevData = STATE.undoStack.pop();
-  drawCtx.putImageData(prevData, 0, 0);
+  STATE.redoStack.push(captureCanvasSnapshot());
+  const prevSnap = STATE.undoStack.pop();
+  drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
+  drawCtx.drawImage(prevSnap, 0, 0);
   playSound('click');
   showToast('Undo Stroke', '↩️');
 }
@@ -550,10 +574,10 @@ function redo() {
     showToast('Nothing to redo', '⚠️');
     return;
   }
-  const currData = drawCtx.getImageData(0, 0, drawingCanvas.width, drawingCanvas.height);
-  STATE.undoStack.push(currData);
-  const nextData = STATE.redoStack.pop();
-  drawCtx.putImageData(nextData, 0, 0);
+  STATE.undoStack.push(captureCanvasSnapshot());
+  const nextSnap = STATE.redoStack.pop();
+  drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
+  drawCtx.drawImage(nextSnap, 0, 0);
   playSound('click');
   showToast('Redo Stroke', '↪️');
 }
@@ -574,61 +598,99 @@ function clearCanvas() {
 }
 
 // =========================================================
-// Drawing Mechanics & Bézier Spline Interpolation
+// Drawing Mechanics & Corner-Preserving Adaptive Splines
 // =========================================================
+function applyInkStyle(ctx, color, size, isHighlighter, isNeon) {
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  if (isHighlighter) {
+    ctx.globalAlpha = 0.35;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size * 2.5 + 4;
+    ctx.shadowBlur = 0;
+  } else if (isNeon) {
+    ctx.globalAlpha = 1.0;
+    ctx.strokeStyle = '#FFFFFF';
+    ctx.lineWidth = size;
+    ctx.shadowColor = color;
+    ctx.shadowBlur = Math.max(14, size * 2.4);
+  } else {
+    ctx.globalAlpha = 1.0;
+    ctx.strokeStyle = color;
+    ctx.lineWidth = size;
+    ctx.shadowBlur = 0;
+  }
+}
+
 function drawSmoothStrokeSegment(points, color, size, isHighlighter, isNeon) {
   if (points.length === 2) beginInk();
   if (points.length < 2) return;
-  drawCtx.save();
-  drawCtx.lineCap = 'round';
-  drawCtx.lineJoin = 'round';
 
-  if (isHighlighter) {
-    drawCtx.globalAlpha = 0.35;
-    drawCtx.strokeStyle = color;
-    drawCtx.lineWidth = size * 2.5 + 4;
-    drawCtx.shadowBlur = 0;
-  } else if (isNeon) {
-    drawCtx.globalAlpha = 1.0;
-    drawCtx.strokeStyle = '#FFFFFF'; // core white light
-    drawCtx.lineWidth = size;
-    drawCtx.shadowColor = color;
-    drawCtx.shadowBlur = Math.max(14, size * 2.4);
-  } else {
-    drawCtx.globalAlpha = 1.0;
-    drawCtx.strokeStyle = color;
-    drawCtx.lineWidth = size;
-    drawCtx.shadowBlur = 0;
+  if (points.length === 2) {
+    STATE.lastCommittedPoint = points[0];
+    STATE.pendingTail = { from: points[0], to: points[1], color, size, isHighlighter, isNeon };
+    return;
   }
 
+  const p0 = points[points.length - 3];
   const p1 = points[points.length - 2];
   const p2 = points[points.length - 1];
 
+  const ux = p1.x - p0.x, uy = p1.y - p0.y;
+  const vx = p2.x - p1.x, vy = p2.y - p1.y;
+  const lu = Math.hypot(ux, uy);
+  const lv = Math.hypot(vx, vy);
+  if (lv < 0.25) return;
+
+  drawCtx.save();
+  applyInkStyle(drawCtx, color, size, isHighlighter, isNeon);
+
+  const startPt = STATE.lastCommittedPoint || { x: (p0.x + p1.x) / 2, y: (p0.y + p1.y) / 2 };
+  // Preserve sharp corners in letters (A, L, M, V) & shapes when turn exceeds ~68 deg
+  const cosTurn = lu > 0.5 && lv > 0.5 ? (ux * vx + uy * vy) / (lu * lv) : 1;
+  let commitPt;
+
   drawCtx.beginPath();
-  if (points.length === 2 || STATE.strokeInProgress) {
-    // Hand samples are already filtered. Draw through the newest fingertip
-    // instead of leaving the ink half a frame behind the cursor.
-    drawCtx.moveTo(p1.x, p1.y);
-    drawCtx.lineTo(p2.x, p2.y);
+  drawCtx.moveTo(startPt.x, startPt.y);
+  if (cosTurn < 0.36) {
+    drawCtx.lineTo(p1.x, p1.y);
+    commitPt = p1;
   } else {
-    const p0 = points[points.length - 3];
-    const midPrevX = (p0.x + p1.x) / 2;
-    const midPrevY = (p0.y + p1.y) / 2;
-    const midCurrX = (p1.x + p2.x) / 2;
-    const midCurrY = (p1.y + p2.y) / 2;
-    drawCtx.moveTo(midPrevX, midPrevY);
-    drawCtx.quadraticCurveTo(p1.x, p1.y, midCurrX, midCurrY);
+    const midCurr = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
+    drawCtx.quadraticCurveTo(p1.x, p1.y, midCurr.x, midCurr.y);
+    commitPt = midCurr;
   }
   drawCtx.stroke();
 
-  // If neon, overlay color wash
   if (isNeon) {
     drawCtx.strokeStyle = color;
     drawCtx.lineWidth = size + 4;
     drawCtx.globalAlpha = 0.55;
     drawCtx.stroke();
   }
+  drawCtx.restore();
 
+  STATE.lastCommittedPoint = commitPt;
+  STATE.pendingTail = { from: commitPt, to: p2, color, size, isHighlighter, isNeon };
+}
+
+function flushPendingStrokeTail() {
+  const tail = STATE.pendingTail;
+  STATE.pendingTail = null;
+  STATE.lastCommittedPoint = null;
+  if (!tail) return;
+  drawCtx.save();
+  applyInkStyle(drawCtx, tail.color, tail.size, tail.isHighlighter, tail.isNeon);
+  drawCtx.beginPath();
+  drawCtx.moveTo(tail.from.x, tail.from.y);
+  drawCtx.lineTo(tail.to.x, tail.to.y);
+  drawCtx.stroke();
+  if (tail.isNeon) {
+    drawCtx.strokeStyle = tail.color;
+    drawCtx.lineWidth = tail.size + 4;
+    drawCtx.globalAlpha = 0.55;
+    drawCtx.stroke();
+  }
   drawCtx.restore();
 }
 
@@ -710,6 +772,12 @@ function renderShape(ctx, start, end, tool, color, size, isPreview = false) {
 }
 
 function finishStroke() {
+  if (STATE.pendingTail && STATE.tool !== 'wand') {
+    flushPendingStrokeTail();
+  } else {
+    STATE.pendingTail = null;
+    STATE.lastCommittedPoint = null;
+  }
   if (STATE.isDrawingShape && STATE.shapeStartPoint && STATE.prevPoint) {
     resetRecognition();
     pushUndoState();
@@ -726,6 +794,8 @@ function resetStroke() {
   STATE.isDrawingShape = false;
   STATE.shapeStartPoint = null;
   STATE.prevPoint = null;
+  STATE.lastCommittedPoint = null;
+  STATE.pendingTail = null;
   STATE.currentStrokePoints = [];
   STATE.strokeInProgress = false;
 }
@@ -791,6 +861,12 @@ function queueStroke(points) {
 }
 
 function correctInk() {
+  // Never run synchronous handwriting extraction while a live stroke is active
+  if (STATE.strokeInProgress || isMouseDown) {
+    clearTimeout(recognitionTimer);
+    recognitionTimer = setTimeout(correctInk, 300);
+    return;
+  }
   const group = inkGroup;
   inkGroup = null;
   if (!group?.before || group.before.width !== drawingCanvas.width || group.before.height !== drawingCanvas.height) return;
@@ -800,16 +876,13 @@ function correctInk() {
   const height = Math.min(drawingCanvas.height, group.bottom) - top;
   if (Math.min(width, height) < 1 || Math.max(width, height) < 16) return;
 
-  // Isolate just the newly drawn pixels. Older ink inside a loop must survive.
+  // Read only the tiny cropped ink region rather than the entire screen buffer
   const pixels = drawCtx.getImageData(left, top, width, height);
   const current = new Uint32Array(pixels.data.buffer);
-  const prior = new Uint32Array(group.before.data.buffer);
-  for (let y = 0; y < height; y++) {
-    const row = (top + y) * group.before.width + left;
-    for (let x = 0; x < width; x++) {
-      const i = y * width + x;
-      if (current[i] === prior[row + x]) current[i] = 0;
-    }
+  const beforePixels = group.before.getContext('2d', { willReadFrequently: true }).getImageData(left, top, width, height);
+  const prior = new Uint32Array(beforePixels.data.buffer);
+  for (let i = 0; i < current.length; i++) {
+    if (current[i] === prior[i]) current[i] = 0;
   }
   const ink = InkRecognition.extractInk(pixels);
   if (!ink || Math.max(ink.width, ink.height) < 16) return;
@@ -861,8 +934,15 @@ const letterPaths = {
 
 function replaceInk({ before, color, size, x, y, w, h, left, top, right, bottom }, shape, word) {
   pushUndoState();
-  // Restore the padded stroke area, including faint pixels outside the thresholded mask.
-  drawCtx.putImageData(before, 0, 0, left, top, right - left, bottom - top);
+  // Restore only the dirty stroke bounding box directly via GPU blit
+  const boxW = Math.max(0, Math.min(drawingCanvas.width, right) - Math.max(0, left));
+  const boxH = Math.max(0, Math.min(drawingCanvas.height, bottom) - Math.max(0, top));
+  const sx = Math.max(0, left);
+  const sy = Math.max(0, top);
+  if (boxW > 0 && boxH > 0) {
+    drawCtx.clearRect(sx, sy, boxW, boxH);
+    drawCtx.drawImage(before, sx, sy, boxW, boxH, sx, sy, boxW, boxH);
+  }
   drawCtx.save();
   drawCtx.translate(x + w / 2, y + h / 2);
   drawCtx.strokeStyle = drawCtx.fillStyle = color;
@@ -977,16 +1057,55 @@ function togglePinchDraw() {
 
 
 // =========================================================
-// Adaptive Landmark Smoothing (EMA)
+// Adaptive One Euro Fingertip Smoothing
 // =========================================================
-function smoothPoint(rawPoint) {
-  STATE.smoothIndexTip = stabilizeTip(STATE.smoothIndexTip, rawPoint, innerWidth, innerHeight);
+function smoothPoint(rawPoint, timestampMs) {
+  STATE.smoothIndexTip = stabilizeTip(STATE.smoothIndexTip, rawPoint, innerWidth, innerHeight, timestampMs);
   return STATE.smoothIndexTip;
 }
 
 // =========================================================
-// Gesture Recognition Engine & Telemetry
+// Gesture Recognition Engine, Temporal Hysteresis & Telemetry
 // =========================================================
+const _prevFingers = [false, false, false, false, false];
+
+function stabilizeGestureState(rawGesture, confidence, pinchRatio) {
+  if (rawGesture === STATE.currentGesture) {
+    STATE.gestureCandidate = rawGesture;
+    STATE.gestureCandidateFrames = 0;
+    return STATE.currentGesture;
+  }
+
+  if (rawGesture === STATE.gestureCandidate) {
+    STATE.gestureCandidateFrames++;
+  } else {
+    STATE.gestureCandidate = rawGesture;
+    STATE.gestureCandidateFrames = 1;
+  }
+
+  // Asymmetric transition confirmation prevents accidental drops or erasures while keeping pen-down instant:
+  // - ERASER requires 3 consistent frames + high confidence (protects against accidental palm sweeps)
+  // - PINCH activates in 1 frame when deep pinch (< 0.11), else 2 frames
+  // - DRAW activates immediately on clear confidence (>= 0.72), else 2 frames
+  // - Leaving DRAW into SELECT/NONE requires 2 consistent frames unless high-confidence FIST stop
+  let requiredFrames = 2;
+  if (rawGesture === 'ERASER') {
+    requiredFrames = 3;
+  } else if (rawGesture === 'PINCH') {
+    requiredFrames = pinchRatio < 0.11 ? 1 : 2;
+  } else if (rawGesture === 'DRAW' && (STATE.currentGesture === 'SELECT' || STATE.currentGesture === 'NONE')) {
+    requiredFrames = confidence >= 0.72 ? 1 : 2;
+  } else if (STATE.currentGesture === 'DRAW' && rawGesture === 'FIST' && confidence >= 0.94) {
+    requiredFrames = 1;
+  }
+
+  if (STATE.gestureCandidateFrames >= requiredFrames) {
+    STATE.gestureCandidateFrames = 0;
+    return rawGesture;
+  }
+  return STATE.currentGesture;
+}
+
 function classifyGestures(landmarks) {
   // landmarks: 21 points
   const fingers = [false, false, false, false, false];
@@ -995,7 +1114,6 @@ function classifyGestures(landmarks) {
   const thumbTip = landmarks[4];
   const pinkyMcp = landmarks[17];
   const thumbIp = landmarks[3];
-  const wrist = landmarks[0];
 
   const distThumbPinky = Math.hypot(thumbTip.x - pinkyMcp.x, thumbTip.y - pinkyMcp.y);
   const distIpPinky = Math.hypot(thumbIp.x - pinkyMcp.x, thumbIp.y - pinkyMcp.y);
@@ -1016,37 +1134,56 @@ function classifyGestures(landmarks) {
   updateBiometricHUD(fingers);
 
   const [thumb, index, middle, ring, pinky] = fingers;
-  const numExtended = fingers.filter(Boolean).length;
+  const numExtended = (thumb ? 1 : 0) + (index ? 1 : 0) + (middle ? 1 : 0) + (ring ? 1 : 0) + (pinky ? 1 : 0);
+
+  let rawGesture = 'NONE';
+  let confidence = 0.7;
+  let pinchRatio = 1.0;
 
   const prediction = predictGesture(landmarks, videoElement.videoWidth || 640, videoElement.videoHeight || 360);
   if (prediction) {
-    // Pinching is a continuous distance, separate from the learned static poses.
+    pinchRatio = prediction.pinch;
+    confidence = prediction.confidence;
     const threshold = STATE.currentGesture === 'PINCH' ? .19 : .13;
-    if (prediction.pinch < threshold && prediction.gesture !== 'FIST') return 'PINCH';
-    // Require a clear open hand before allowing destructive erasure.
-    if (prediction.gesture === 'ERASER') return prediction.confidence >= .9 ? 'ERASER' : 'NONE';
-    return prediction.confidence >= .55 ? prediction.gesture : 'NONE';
+    if (prediction.pinch < threshold && prediction.gesture !== 'FIST') {
+      rawGesture = 'PINCH';
+      confidence = 1.0;
+    } else if (prediction.gesture === 'ERASER') {
+      rawGesture = prediction.confidence >= .88 ? 'ERASER' : STATE.currentGesture === 'ERASER' ? 'NONE' : 'NONE';
+    } else if (prediction.confidence >= .55) {
+      rawGesture = prediction.gesture;
+    }
+    return stabilizeGestureState(rawGesture, confidence, pinchRatio);
   }
 
-  // Pinch distance between index tip (8) and thumb tip (4)
+  // Fallback geometric rules
   const pinchDist = Math.hypot(landmarks[8].x - landmarks[4].x, landmarks[8].y - landmarks[4].y);
   const isPinch = pinchDist < CONFIG.pinchThresholdNorm;
 
-  if (isPinch) return 'PINCH';
-  if (numExtended >= 4 || (index && middle && ring && !pinky)) return 'ERASER';
-  if (index && middle && !ring && !pinky) return 'SELECT';
-  if (index && !middle && !ring && !pinky) return 'DRAW';
-  if (numExtended === 0) return 'FIST';
+  if (isPinch) rawGesture = 'PINCH';
+  else if (numExtended >= 4 || (index && middle && ring && !pinky)) rawGesture = 'ERASER';
+  else if (index && middle && !ring && !pinky) rawGesture = 'SELECT';
+  else if (index && !middle && !ring && !pinky) rawGesture = 'DRAW';
+  else if (numExtended === 0) rawGesture = 'FIST';
 
-  return 'NONE';
+  return stabilizeGestureState(rawGesture, 0.85, pinchDist / 0.35);
 }
 
+const _fingerDomNodes = [
+  fingerNodes.thumb,
+  fingerNodes.index,
+  fingerNodes.middle,
+  fingerNodes.ring,
+  fingerNodes.pinky,
+];
+
 function updateBiometricHUD(fingers) {
-  fingerNodes.thumb.classList.toggle('active', fingers[0]);
-  fingerNodes.index.classList.toggle('active', fingers[1]);
-  fingerNodes.middle.classList.toggle('active', fingers[2]);
-  fingerNodes.ring.classList.toggle('active', fingers[3]);
-  fingerNodes.pinky.classList.toggle('active', fingers[4]);
+  for (let i = 0; i < 5; i++) {
+    if (_prevFingers[i] !== fingers[i]) {
+      _prevFingers[i] = fingers[i];
+      _fingerDomNodes[i].classList.toggle('active', fingers[i]);
+    }
+  }
 }
 
 // =========================================================
@@ -1387,34 +1524,76 @@ function drawSkeleton(ctx, landmarks, w, h) {
   ctx.lineWidth = 2;
   ctx.lineCap = 'round';
 
-  HAND_CONNECTIONS.forEach(([i, j]) => {
-    ctx.beginPath();
+  // Batch all 21 bone segments into a single path stroke for zero draw-call overhead
+  ctx.beginPath();
+  for (let idx = 0; idx < HAND_CONNECTIONS.length; idx++) {
+    const [i, j] = HAND_CONNECTIONS[idx];
     ctx.moveTo((1.0 - landmarks[i].x) * w, landmarks[i].y * h);
     ctx.lineTo((1.0 - landmarks[j].x) * w, landmarks[j].y * h);
-    ctx.stroke();
-  });
+  }
+  ctx.stroke();
 
-  landmarks.forEach((lm, idx) => {
+  for (let idx = 0; idx < landmarks.length; idx++) {
+    const lm = landmarks[idx];
     ctx.fillStyle = idx === 8 ? '#FF007A' : (idx === 4 ? '#FFB800' : '#FFFFFF');
     ctx.beginPath();
     ctx.arc((1.0 - lm.x) * w, lm.y * h, idx === 8 ? 4.5 : 2.5, 0, Math.PI * 2);
     ctx.fill();
-  });
+  }
 }
 
 // =========================================================
-// Composite Animation Loop (Particles, Wand, Laser, Spotlight)
+// Composite Animation Loop (Particles, Wand, Laser, Spotlight, Live Tail)
 // =========================================================
 let previewDirty = false;
-function mainVfxLoop() {
+let _renderFpsStart = 0;
+let _renderFrames = 0;
+function mainVfxLoop(rafNow = performance.now()) {
   requestAnimationFrame(mainVfxLoop);
+
+  if (!_renderFpsStart || rafNow - _renderFpsStart > 2000) {
+    _renderFpsStart = rafNow;
+    _renderFrames = 0;
+  } else {
+    _renderFrames++;
+    if (rafNow - _renderFpsStart >= 500) {
+      STATE.telemetry.renderFps = Math.round(_renderFrames * 1000 / (rafNow - _renderFpsStart));
+      _renderFpsStart = rafNow;
+      _renderFrames = 0;
+    }
+  }
+
   if (particles.length) updateAndRenderParticles();
-  const active = STATE.isDrawingShape || wandTrails.length || STATE.laserPoints.length || STATE.tool === 'spotlight';
+  const active = Boolean(
+    STATE.isDrawingShape ||
+    (STATE.pendingTail && STATE.tool !== 'wand') ||
+    wandTrails.length ||
+    STATE.laserPoints.length ||
+    STATE.tool === 'spotlight'
+  );
   if (!active && !previewDirty) return;
   previewDirty = active;
 
   // Fresh clear of dynamic preview canvas each frame
   previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
+
+  // 0. Zero-lag live fingertip tail connecting last committed Bézier spline to cursor
+  if (STATE.pendingTail && STATE.tool !== 'wand') {
+    const tail = STATE.pendingTail;
+    previewCtx.save();
+    applyInkStyle(previewCtx, tail.color, tail.size, tail.isHighlighter, tail.isNeon);
+    previewCtx.beginPath();
+    previewCtx.moveTo(tail.from.x, tail.from.y);
+    previewCtx.lineTo(tail.to.x, tail.to.y);
+    previewCtx.stroke();
+    if (tail.isNeon) {
+      previewCtx.strokeStyle = tail.color;
+      previewCtx.lineWidth = tail.size + 4;
+      previewCtx.globalAlpha = 0.55;
+      previewCtx.stroke();
+    }
+    previewCtx.restore();
+  }
 
   // 1. Ghost shape drag preview (if drawing shape)
   if (STATE.isDrawingShape && STATE.shapeStartPoint && STATE.prevPoint) {
@@ -1429,7 +1608,6 @@ function mainVfxLoop() {
 
   // 4. Spotlight aperture overlay
   renderSpotlight(previewCtx);
-
 }
 requestAnimationFrame(mainVfxLoop);
 
@@ -1440,13 +1618,21 @@ function moveCursor(point) {
   virtualCursor.style.transform = `translate3d(${point.x}px, ${point.y}px, 0) translate(-50%, -50%)`;
 }
 
+let _lastEraserMode = false;
+function setCursorEraserMode(enabled) {
+  if (_lastEraserMode !== enabled) {
+    _lastEraserMode = enabled;
+    virtualCursor.classList.toggle('eraser-mode', enabled);
+  }
+}
+
 function onHandResults(results) {
+  const now = results.timestamp || performance.now();
   if (results.motionTip) {
-    // Optical tracking may continue an existing stroke, never start one,
-    // activate a button, erase ink, or change the gesture.
-    if (isMouseDown || !['DRAW','SELECT','PINCH'].includes(STATE.currentGesture)) return;
+    // Optical tracking bridges inter-detector motion without inflating MediaPipe detection FPS
+    if (isMouseDown || !['DRAW', 'SELECT', 'PINCH'].includes(STATE.currentGesture)) return;
     const tip = results.motionTip;
-    const point = smoothPoint({ x: (1 - tip.x) * innerWidth, y: tip.y * innerHeight });
+    const point = smoothPoint({ x: (1 - tip.x) * innerWidth, y: tip.y * innerHeight }, now);
     if (point === STATE.prevPoint) return;
     moveCursor(point);
     if (point.y >= 95 && STATE.tool === 'pen' && STATE.strokeInProgress &&
@@ -1457,7 +1643,8 @@ function onHandResults(results) {
     }
     return;
   }
-  const now = performance.now();
+
+  // Measure genuine MediaPipe detection FPS (never inflated by optical flow or rAF)
   if (!STATE.fpsStart || now - STATE.fpsStart > 2000) {
     STATE.fpsStart = now;
     STATE.fpsFrames = 0;
@@ -1465,11 +1652,24 @@ function onHandResults(results) {
     STATE.fpsFrames++;
   }
   if (now - STATE.fpsStart >= 500) {
-    STATE.fps = Math.round(STATE.fpsFrames * 1000 / (now - STATE.fpsStart));
-    hudFps.textContent = `${STATE.fps} FPS`;
+    const detFps = Math.round(STATE.fpsFrames * 1000 / (now - STATE.fpsStart));
+    STATE.fps = detFps;
+    STATE.telemetry.detectionFps = detFps;
+    hudFps.textContent = `${detFps} FPS`;
     STATE.fpsStart = now;
     STATE.fpsFrames = 0;
   }
+  if (typeof results.latencyMs === 'number' && results.latencyMs > 0) {
+    STATE.telemetry.avgLatencyMs = STATE.telemetry.avgLatencyMs
+      ? STATE.telemetry.avgLatencyMs * 0.8 + results.latencyMs * 0.2
+      : results.latencyMs;
+  }
+  if (typeof results.inferenceMs === 'number' && results.inferenceMs > 0) {
+    STATE.telemetry.avgInferenceMs = STATE.telemetry.avgInferenceMs
+      ? STATE.telemetry.avgInferenceMs * 0.8 + results.inferenceMs * 0.2
+      : results.inferenceMs;
+  }
+  if (results.delegate) STATE.telemetry.delegate = results.delegate;
 
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -1485,7 +1685,17 @@ function onHandResults(results) {
   }
 
   if (!results.multiHandLandmarks || results.multiHandLandmarks.length === 0) {
+    // Graceful temporary dropout recovery: hold stroke briefly on fast motion blur (< 110ms)
+    const elapsedSinceSeen = now - STATE.lastHandSeenAt;
+    if (STATE.lastHandSeenAt > 0 && elapsedSinceSeen < CONFIG.dropoutGraceMs &&
+        STATE.missedHandFrames < CONFIG.maxDropoutFrames) {
+      STATE.missedHandFrames++;
+      return;
+    }
     STATE.smoothIndexTip = null;
+    STATE.pendingJumpTip = null;
+    STATE.gestureCandidate = 'NONE';
+    STATE.gestureCandidateFrames = 0;
     virtualCursor.classList.remove('visible');
     resetDwell();
     if (!isMouseDown) finishStroke();
@@ -1494,6 +1704,9 @@ function onHandResults(results) {
     updateHud();
     return;
   }
+
+  STATE.lastHandSeenAt = now;
+  STATE.missedHandFrames = 0;
 
   // Extract Primary Hand
   const lms = results.multiHandLandmarks[0];
@@ -1504,20 +1717,43 @@ function onHandResults(results) {
   const rawY = tip.y * h;
   const rawTip = { x: rawX, y: rawY };
 
-  // Classify Gesture
+  // Single-frame teleport/glitch outlier guard (> 35% of screen diagonal in one frame)
+  if (STATE.smoothIndexTip) {
+    const jumpDist = Math.hypot(rawTip.x - STATE.smoothIndexTip.x, rawTip.y - STATE.smoothIndexTip.y);
+    const maxSingleFrameJump = 0.35 * Math.hypot(w, h);
+    if (jumpDist > maxSingleFrameJump) {
+      if (!STATE.pendingJumpTip ||
+          Math.hypot(rawTip.x - STATE.pendingJumpTip.x, rawTip.y - STATE.pendingJumpTip.y) > maxSingleFrameJump * 0.5) {
+        STATE.pendingJumpTip = rawTip;
+        return; // Hold 1 frame to reject spurious landmark teleports
+      }
+      // Confirmed relocation: cleanly break prior stroke so no accidental connecting line is drawn
+      if (!isMouseDown) finishStroke();
+      STATE.smoothIndexTip = null;
+      STATE.pendingJumpTip = null;
+    } else {
+      STATE.pendingJumpTip = null;
+    }
+  }
+
+  // Classify Gesture with temporal hysteresis
   const previousGesture = STATE.currentGesture;
   const gesture = classifyGestures(lms);
   STATE.currentGesture = gesture;
   updateHud();
 
-  const smoothed = smoothPoint(rawTip);
+  const smoothed = smoothPoint(rawTip, now);
+  const residual = Math.hypot(rawTip.x - smoothed.x, rawTip.y - smoothed.y);
+  STATE.telemetry.avgJitterPx = STATE.telemetry.avgJitterPx
+    ? STATE.telemetry.avgJitterPx * 0.9 + residual * 0.1
+    : residual;
 
   // Position Virtual Reticle
   moveCursor(smoothed);
   virtualCursor.classList.add('visible');
 
   // Reticle Eraser Ring
-  virtualCursor.classList.toggle('eraser-mode', (gesture === 'ERASER' || STATE.tool === 'eraser'));
+  setCursorEraserMode(gesture === 'ERASER' || STATE.tool === 'eraser');
 
   const badgeMap = {
     DRAW: '✍️',
