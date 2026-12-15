@@ -135,19 +135,6 @@
     return corners;
   }
 
-  // A rounded turn can leave two hull vertices at a single corner.
-  function mergeShortEdges(corners, diagonal) {
-    while (corners.length > 3) {
-      const i = corners.findIndex((p, j) =>
-        squaredDistance(p, corners[(j + 1) % corners.length]) < (.15 * diagonal) ** 2);
-      if (i < 0) break;
-      const next = (i + 1) % corners.length;
-      const a = corners[i], b = corners[next];
-      corners[i] = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
-      corners.splice(next, 1);
-    }
-  }
-
   function hasRightAngles(corners) {
     return corners.every((corner, i) => {
       const previous = corners[(i + 3) % 4];
@@ -284,45 +271,10 @@
     return matches.length > points.length * .86;
   }
 
-  // In an arrow the longest span is the shaft. Both wings point back
-  // towards the tail and meet at the same end, unlike a T or a Y.
-  function fitArrow(points, hull, width, height) {
-    let tail, tip, length2 = 0;
-    for (const a of hull) for (const b of hull) {
-      const d = squaredDistance(a, b);
-      if (d > length2) { tail = a; tip = b; length2 = d; }
-    }
-    if (!length2) return null;
-    const sides = hull.map(p => cross(tail, tip, p) / length2);
-    const min = Math.min(...sides), max = Math.max(...sides);
-    if (min > -.09 || max < .09 || Math.max(-min, max) > .35 || Math.abs(min + max) > .1) return null;
-    const wings = [hull[sides.indexOf(min)], hull[sides.indexOf(max)]];
-    if (squaredDistance(wings[0], tail) < squaredDistance(wings[0], tip)) [tail, tip] = [tip, tail];
-    for (const p of wings) {
-      const back = ((p.x-tip.x)*(tail.x-tip.x) + (p.y-tip.y)*(tail.y-tip.y)) / length2;
-      if (back < .09 || back > .42) return null;
-    }
-    const tolerance = Math.max(2, Math.sqrt(length2) * .055);
-    const ends = [tail, ...wings];
-    if (!ends.every(end => [.25,.5,.75].every(t => {
-      const q = { x: tip.x + t*(end.x-tip.x), y: tip.y + t*(end.y-tip.y) };
-      return points.some(p => squaredDistance(p,q) <= tolerance ** 2);
-    }))) return null;
-    const matches = points.filter(p => ends.some(end => segmentDistance(p,tip,end) <= tolerance));
-    if (matches.length < .9 * points.length) return null;
-    const unit = p => ({ x: p.x / (width-1), y: p.y / (height-1) });
-    return { name: 'Arrow', start: unit(tail), end: unit(tip) };
-  }
-
   function findShape(ink) {
     if (Math.max(ink.width, ink.height) < 26) return null;
     const { points, width, height } = sampleInk(ink);
     if (points.length < 12) return null;
-    const hull = convexHull(points);
-    if (Math.min(width, height) >= 12) {
-      const arrow = fitArrow(points, hull, width, height);
-      if (arrow) return arrow;
-    }
     if (isLine(points)) {
       const horizontal = width >= height;
       const along = p => horizontal ? p.x : p.y;
@@ -335,8 +287,7 @@
     }
     if (Math.min(width, height) < 12) return null;
     const diagonal = Math.hypot(width, height);
-    const corners = simplifyHull(hull, diagonal * 0.055);
-    if (corners.length <= 6) mergeShortEdges(corners, diagonal);
+    const corners = simplifyHull(convexHull(points), diagonal * 0.055);
     if (corners.length === 5 && fitsStar(points, corners, diagonal)) return { name: 'Star' };
     const vertices = corners.map(p => [p.x / (width - 1), p.y / (height - 1)]);
     const diamond = corners.length === 4 && vertices.every(([x,y]) =>
@@ -416,56 +367,19 @@
     return { text: String.fromCharCode(65 + scores.indexOf(best)), probability };
   }
 
-  // Erode wide brush strokes with a disk so their rounded ends don't introduce
-  // extra corners. The canvas and the letter model still use the original ink.
-  function narrowBrush(ink, penWidth) {
-    const { width, height, mask } = ink;
-    const radius = Math.floor(penWidth / 2) - 2;
-    if (radius <= 0 || Math.min(width, height) <= 2 * radius) return ink;
-    const offsets = Array.from({ length: 16 }, (_, i) => {
-      const angle = i * Math.PI / 8;
-      return Math.round(Math.sin(angle) * radius) * width + Math.round(Math.cos(angle) * radius);
-    });
-    const w = width - 2 * radius, h = height - 2 * radius;
-    const thin = new Uint8Array(w * h);
-    let count = 0;
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const index = (y + radius) * width + x + radius;
-        if (!mask[index] || !offsets.every(offset => mask[index + offset])) continue;
-        thin[y * w + x] = 1;
-        count++;
-      }
-    }
-    return count >= 12 ? { mask: thin, width: w, height: h } : ink;
-  }
-
   // Resolve overlapping letter/shape candidates before the slower word reader.
-  function classifyInk(ink, lettersOnly = false, penWidth = 0) {
-    const geometry = narrowBrush(ink, penWidth);
-    // The A check already accounts for pen width. Preserve its crossbar,
-    // which thinning can split at a shallow angle.
+  function classifyInk(ink, lettersOnly = false) {
     const capitalA = matchCapitalA(ink);
     if (capitalA === 'complete') return { word: 'A' };
     if (capitalA === 'open') return { incomplete: true };
-    const shape = findShape(geometry);
-    const ratio = geometry.width / geometry.height;
-    const loop = shape?.name === 'Circle or oval';
-    if (!lettersOnly && shape && !loop && shape.name !== 'Hexagon') return { shape };
-    const letter = lettersOnly || ratio <= 1.35 ? readLetter(ink) : null;
-    if (!lettersOnly && shape) {
-      // C, G and Q can cover almost every sector of an ellipse. A rounded
-      // D can also have a six-sided hull. Consult the letter model first.
-      if (letter?.probability >= .7) {
-        if (loop && 'CDGQ'.includes(letter.text)) return { word: letter.text };
-        if (shape.name === 'Hexagon' && letter.text === 'D') return { word: 'D' };
-        if (loop && letter.text === 'O' && ratio >= .52 && ratio <= .83) return { word: 'O' };
-      }
-      return { shape };
-    }
+    const shape = findShape(ink);
+    if (!lettersOnly && shape) return { shape };
     if (lettersOnly && shape?.name === 'Circle or oval') return { word: 'O' };
     if (lettersOnly && shape?.name === 'Line' && ink.height > 3 * ink.width) return { word: 'I' };
-    if (letter && (lettersOnly || letter.probability >= .5)) return { word: letter.text };
+    if (lettersOnly || ink.width <= ink.height * 1.35) {
+      const letter = readLetter(ink);
+      if (letter && (lettersOnly || letter.probability >= .5)) return { word: letter.text };
+    }
     return null;
   }
 

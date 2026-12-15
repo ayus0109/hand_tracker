@@ -130,9 +130,7 @@ The Lite tracker is already included. To rebuild it with MediaPipe and FlatBuffe
 
 Use the Pen to draw a shape or write an English word. After a 1.4 second pause the board replaces the strokes with a clean shape or typed text in the same color. Press **Ctrl+Z** to restore the original strokes or **B** to toggle automatic correction. Neon and highlighter strokes stay freehand.
 
-The default mode recognizes individual uppercase letters alongside lines, arrows, triangles, rectangles, diamonds, pentagons, hexagons, five-point stars, circles and ovals. Draw a star as an outline or with five crossing lines. For an arrow, draw a shaft and two short wings meeting at its tip. The board keeps the selected pen width.
-
-For **I**, add short horizontal bars at the top and bottom. For **O**, draw an upright loop about three quarters as wide as it is tall. A single straight stroke and a round loop are also valid drawings, so the board treats them as a line and a circle. **AZ** remains available for writing letters only.
+Auto-correction checks for lines, triangles, rectangles, diamonds, pentagons, hexagons, five-point stars, circles and ovals. Draw a star as an outline or with five crossing lines. A small local classifier handles isolated English letters and draws them in uppercase at the selected pen width. Choose **AZ** to write one letter at a time, especially **I** and **O** which otherwise look like a line and a circle. Click **AZ** again to resume shapes and words. Use medium or fine strokes for polygons.
 
 Words use [TrOCR](https://huggingface.co/Xenova/trocr-small-handwritten) on your device. First use loads about 68 MB of model files and 23 MB for the runtime. Loading retries once if it stalls.
 
