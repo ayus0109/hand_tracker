@@ -48,6 +48,25 @@ test('stationary fingers stay put and cross-axis jitter stays out of fast stroke
   assert.ok(p.y > 323, 'deliberate slow movements still register');
 });
 
+test('pen follows medium and fast strokes without amplifying sideways tremor', () => {
+  const sandbox = {};
+  vm.runInNewContext(fs.readFileSync('web/hand-input.js', 'utf8'), sandbox);
+  for (const [speed, maxLag] of [[8, 6], [16, 5], [30, 4]]) {
+    let point = { x: 100, y: 200 };
+    let lag = 0, jitter = 0;
+    for (let i = 1; i <= 40; i++) {
+      const x = 100 + speed * i;
+      const y = 200 + 5 * Math.sin(i * .81) + 1.5 * Math.sin(i * 1.91);
+      point = sandbox.stabilizeTip(point, { x, y }, 1600, 1000);
+      assert.ok(point.x <= x, 'no overshoot');
+      lag += x - point.x;
+      jitter += (point.y - 200) ** 2;
+    }
+    assert.ok(lag / 40 < maxLag, 'distance behind the fingertip');
+    assert.ok(Math.sqrt(jitter / 40) < .6, 'sideways jitter in pixels');
+  }
+});
+
 test('image tracking follows real patch movement and drops a missing tip', () => {
   const sandbox = {};
   vm.runInNewContext(fs.readFileSync('web/hand-input.js', 'utf8'), sandbox);
@@ -68,6 +87,7 @@ test('image tracking follows real patch movement and drops a missing tip', () =>
 
 test('slow detection uses only the latest frame and releases the camera on stop', async () => {
   let worker, tick, stopped = false;
+  let pixelReads = 0;
   const sent = [], results = [];
   const stream = { getTracks: () => [{ stop: () => { stopped = true; } }] };
   const video = {
@@ -76,7 +96,9 @@ test('slow detection uses only the latest frame and releases the camera on stop'
   };
   const sandbox = {
     navigator: { mediaDevices: { getUserMedia: async () => stream } },
-    document: { createElement: () => ({ getContext: () => ({ drawImage() {}, getImageData() {} }) }) },
+    document: { createElement: () => ({ getContext: () => ({
+      drawImage() {}, getImageData() { pixelReads++; },
+    }) }) },
     window: { OffscreenCanvas: true, createImageBitmap: true },
     createImageBitmap: async v => ({ number: v.number }),
     Worker: class {
@@ -100,6 +122,19 @@ test('slow detection uses only the latest frame and releases the camera on stop'
     await new Promise(resolve => setImmediate(resolve));
     assert.deepEqual(sent, [1, 12]);
     assert.equal(results.length, 1);
+    assert.equal(pixelReads, 0, 'skip optical tracking while no hand is visible');
+    worker.onmessage({ data: { landmarks: [pose(1, 0)] } });
+    video.number = 13;
+    tick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(sent.at(-1), 13);
+    assert.equal(pixelReads, 1, 'resume optical tracking when a hand appears');
+    worker.onmessage({ data: { landmarks: [] } });
+    video.number = 14;
+    tick();
+    await new Promise(resolve => setImmediate(resolve));
+    assert.equal(pixelReads, 1, 'stop optical tracking when the hand disappears');
+    assert.deepEqual(sent, [1, 12, 13, 14]);
   } finally {
     stop();
   }

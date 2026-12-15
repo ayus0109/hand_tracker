@@ -1,7 +1,7 @@
 /**
  * AirScribe 2.0 — Interactive AI Gesture Virtual Whiteboard
  * Next-generation touchless computer vision engine with MediaPipe Hands,
- * Bézier spline ink smoothing, live VFX particle engine, laser wand trails,
+ * Bézier spline ink smoothing, live VFX particle engine,
  * 5-finger telemetry sensors, and tactile Web Audio feedback.
  */
 
@@ -12,7 +12,7 @@ const CONFIG = {
   dwellTimeMs: 400,
   pinchThresholdNorm: 0.052,
   maxHistoryStates: 30,
-  wandFadeDurationMs: 1200,
+  laserFadeDurationMs: 1200,
   particleMaxCount: 160,
 };
 
@@ -60,7 +60,7 @@ const STATE = {
 };
 
 // VFX Collections
-const wandTrails = []; // array of { points: [{x,y}], color, size, bornAt }
+
 const particles = [];  // array of { x, y, vx, vy, size, color, alpha, life, maxLife }
 
 // =========================================================
@@ -286,47 +286,11 @@ function updateAndRenderParticles() {
 }
 
 // =========================================================
-// Presenter Tools (Laser Wand, Laser Pointer & Spotlight)
+// Presenter Tools (Laser Pointer & Spotlight)
 // =========================================================
-function renderWandTrails(ctx) {
-  if (wandTrails.length === 0) return;
-  const now = performance.now();
-
-  for (let i = wandTrails.length - 1; i >= 0; i--) {
-    const trail = wandTrails[i];
-    const age = now - trail.bornAt;
-    if (age >= CONFIG.wandFadeDurationMs) {
-      wandTrails.splice(i, 1);
-      continue;
-    }
-
-    const progress = age / CONFIG.wandFadeDurationMs;
-    const alpha = Math.max(0, 1.0 - progress);
-
-    if (trail.points.length < 2) continue;
-
-    ctx.save();
-    ctx.globalAlpha = alpha;
-    ctx.strokeStyle = trail.color;
-    ctx.shadowColor = trail.color;
-    ctx.shadowBlur = 18;
-    ctx.lineWidth = trail.size * (1.0 + (1.0 - alpha) * 0.5);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-
-    ctx.beginPath();
-    ctx.moveTo(trail.points[0].x, trail.points[0].y);
-    for (let j = 1; j < trail.points.length; j++) {
-      ctx.lineTo(trail.points[j].x, trail.points[j].y);
-    }
-    ctx.stroke();
-    ctx.restore();
-  }
-}
-
 function renderLaser(ctx) {
   const now = performance.now();
-  STATE.laserPoints = STATE.laserPoints.filter((pt) => now - pt.time <= CONFIG.wandFadeDurationMs);
+  STATE.laserPoints = STATE.laserPoints.filter((pt) => now - pt.time <= CONFIG.laserFadeDurationMs);
   if (STATE.laserPoints.length < 2) return;
 
   ctx.save();
@@ -337,7 +301,7 @@ function renderLaser(ctx) {
     const p1 = STATE.laserPoints[i - 1];
     const p2 = STATE.laserPoints[i];
     const age = now - p2.time;
-    const progress = Math.max(0, 1.0 - age / CONFIG.wandFadeDurationMs);
+    const progress = Math.max(0, 1.0 - age / CONFIG.laserFadeDurationMs);
 
     ctx.strokeStyle = `rgba(255, 30, 86, ${progress * 0.9})`;
     ctx.shadowColor = '#FF1E56';
@@ -580,7 +544,6 @@ function clearCanvas() {
   resetStroke();
   drawCtx.clearRect(0, 0, drawingCanvas.width, drawingCanvas.height);
   STATE.laserPoints = [];
-  wandTrails.length = 0;
   particles.length = 0;
   previewCtx.clearRect(0, 0, previewCanvas.width, previewCanvas.height);
   particleCtx.clearRect(0, 0, particleCanvas.width, particleCanvas.height);
@@ -1418,13 +1381,13 @@ function drawSkeleton(ctx, landmarks, w, h) {
 }
 
 // =========================================================
-// Composite Animation Loop (Particles, Wand, Laser, Spotlight)
+// Composite Animation Loop (Particles, Laser, Spotlight)
 // =========================================================
 let previewDirty = false;
 function mainVfxLoop() {
   requestAnimationFrame(mainVfxLoop);
   if (particles.length) updateAndRenderParticles();
-  const active = STATE.isDrawingShape || wandTrails.length || STATE.laserPoints.length || STATE.tool === 'spotlight';
+  const active = STATE.isDrawingShape || STATE.laserPoints.length || STATE.tool === 'spotlight';
   if (!active && !previewDirty) return;
   previewDirty = active;
 
@@ -1436,13 +1399,10 @@ function mainVfxLoop() {
     renderShape(previewCtx, STATE.shapeStartPoint, STATE.prevPoint, STATE.tool, STATE.color, STATE.size, true);
   }
 
-  // 2. Laser Wand decaying trails
-  renderWandTrails(previewCtx);
-
-  // 3. Laser Pointer dynamic fading trail
+  // 2. Laser Pointer dynamic fading trail
   renderLaser(previewCtx);
 
-  // 4. Spotlight aperture overlay
+  // 3. Spotlight aperture overlay
   renderSpotlight(previewCtx);
 
 }
@@ -1589,9 +1549,9 @@ function onHandResults(results) {
   const isDrawingActive = (gesture === 'DRAW' || (STATE.pinchToDraw && gesture === 'PINCH'));
 
   if (isDrawingActive) {
-    // Continuous Freehand Ink / Neon / Highlighter / Laser Wand
-    if (['pen', 'neon', 'wand', 'highlighter'].includes(STATE.tool)) {
-      if (STATE.strokeInProgress && STATE.prevPoint === smoothed && STATE.tool !== 'wand') return;
+    // Continuous Freehand Ink / Neon / Highlighter
+    if (['pen', 'neon', 'highlighter'].includes(STATE.tool)) {
+      if (STATE.strokeInProgress && STATE.prevPoint === smoothed) return;
       if (!STATE.strokeInProgress) {
         pushUndoState();
         STATE.strokeInProgress = true;
@@ -1602,29 +1562,18 @@ function onHandResults(results) {
 
       STATE.currentStrokePoints.push(smoothed);
 
-      if (STATE.tool === 'wand') {
-        // Laser wand records fading trail segment
-        wandTrails.push({
-          points: [STATE.prevPoint, smoothed],
-          color: STATE.color,
-          size: STATE.size * 1.5,
-          bornAt: performance.now(),
-        });
-        spawnParticles(smoothed.x, smoothed.y, 1, STATE.color, 1.2);
-      } else {
-        drawSmoothStrokeSegment(
-          STATE.currentStrokePoints,
-          STATE.color,
-          STATE.size,
-          STATE.tool === 'highlighter',
-          STATE.tool === 'neon'
-        );
-        // Subtle cyber sparkle trail
-        if (STATE.tool === 'neon') {
-          spawnParticles(smoothed.x, smoothed.y, 2, STATE.color, 2);
-        } else if (Math.random() < 0.25) {
-          spawnParticles(smoothed.x, smoothed.y, 1, STATE.color, 1);
-        }
+      drawSmoothStrokeSegment(
+        STATE.currentStrokePoints,
+        STATE.color,
+        STATE.size,
+        STATE.tool === 'highlighter',
+        STATE.tool === 'neon'
+      );
+      // Subtle cyber sparkle trail
+      if (STATE.tool === 'neon') {
+        spawnParticles(smoothed.x, smoothed.y, 2, STATE.color, 2);
+      } else if (Math.random() < 0.25) {
+        spawnParticles(smoothed.x, smoothed.y, 1, STATE.color, 1);
       }
 
       STATE.prevPoint = smoothed;
@@ -1681,9 +1630,6 @@ window.addEventListener('keydown', (e) => {
   } else if (e.key.toLowerCase() === 'n') {
     const btnNeon = document.getElementById('btnToolNeon');
     if (btnNeon) btnNeon.click();
-  } else if (e.key.toLowerCase() === 'v') {
-    const btnWand = document.getElementById('btnToolWand');
-    if (btnWand) btnWand.click();
   } else if (e.key.toLowerCase() === 'k') {
     const btnLaser = document.getElementById('btnToolLaser');
     if (btnLaser) btnLaser.click();
@@ -1761,26 +1707,16 @@ window.addEventListener('mousemove', (e) => {
 
   if (STATE.tool === 'eraser') {
     eraseAt(curr, STATE.eraserRadius);
-  } else if (['pen', 'neon', 'wand', 'highlighter'].includes(STATE.tool)) {
+  } else if (['pen', 'neon', 'highlighter'].includes(STATE.tool)) {
     STATE.currentStrokePoints.push(curr);
-    if (STATE.tool === 'wand') {
-      wandTrails.push({
-        points: [STATE.prevPoint, curr],
-        color: STATE.color,
-        size: STATE.size * 1.5,
-        bornAt: performance.now(),
-      });
-      spawnParticles(curr.x, curr.y, 1, STATE.color, 1.2);
-    } else {
-      drawSmoothStrokeSegment(
-        STATE.currentStrokePoints,
-        STATE.color,
-        STATE.size,
-        STATE.tool === 'highlighter',
-        STATE.tool === 'neon'
-      );
-      if (STATE.tool === 'neon') spawnParticles(curr.x, curr.y, 1, STATE.color, 2);
-    }
+    drawSmoothStrokeSegment(
+      STATE.currentStrokePoints,
+      STATE.color,
+      STATE.size,
+      STATE.tool === 'highlighter',
+      STATE.tool === 'neon'
+    );
+    if (STATE.tool === 'neon') spawnParticles(curr.x, curr.y, 1, STATE.color, 2);
     STATE.prevPoint = curr;
   } else if (STATE.isDrawingShape) {
     STATE.prevPoint = curr;

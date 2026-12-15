@@ -46,7 +46,6 @@ A real-time, touchless digital drawing and note-taking application powered by **
 | Key | Function |
 |---|---|
 | `N` | Select **Neon Glow Ink** tool |
-| `V` | Select **Laser Wand** decaying trail tool |
 | `K` | Select **Laser Pointer** tool |
 | `J` | Select **Spotlight** presenter mode |
 | `T` | Toggle **Apple Vision Pro Pinch-to-Draw** mode |

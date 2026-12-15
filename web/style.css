@@ -404,14 +404,6 @@ body.mode-blueprint {
   box-shadow: var(--shadow-glow-pink);
   color: #FF77BC;
 }
-/* Laser Wand Tool Button */
-.wand-tool-btn.active {
-  background: linear-gradient(135deg, rgba(255, 184, 0, 0.25), rgba(255, 51, 102, 0.3));
-  border-color: var(--accent-gold);
-  box-shadow: 0 0 18px rgba(255, 184, 0, 0.4);
-  color: #FFE680;
-}
-
 /* Danger Button */
 #btnClear {
   flex: none;

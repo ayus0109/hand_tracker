@@ -6,8 +6,11 @@ function stabilizeTip(previous, point, width, height) {
   function step(delta) {
     const distance = Math.abs(delta) / scale;
     if (distance <= 4) return 0;
-    const gain = Math.min(0.94, 0.18 + (distance - 4) * 0.023);
-    return (delta - Math.sign(delta) * 2 * scale) * gain;
+    // Ease out of the tremor zone and catch up on long strokes without
+    // predicting past the fingertip. At 8px beyond the zone, gain is 52%.
+    const travel = (distance - 4) ** 2;
+    const gain = .06 + .92 * travel / (travel + 8 ** 2);
+    return delta * gain;
   }
   const dx = step(point.x - previous.x);
   const dy = step(point.y - previous.y);
@@ -68,7 +71,7 @@ async function startHandInput(video, onResult, onError) {
   video.srcObject = stream;
   let worker, hands, timer;
   let busy = false, fresh = false, stopped = false, switching = false;
-  let previousTime = -1, warmedUp = false;
+  let previousTime = -1, warmedUp = false, tracking = false;
   let submitted, latest, motion;
   const patchCanvas = document.createElement('canvas');
   patchCanvas.width = 192;
@@ -152,7 +155,8 @@ async function startHandInput(video, onResult, onError) {
       previousTime = video.currentTime;
     }
     if (document.hidden || switching || video.readyState < 2) return;
-    if (worker) {
+    // Reading camera pixels back to the CPU only helps between hand detections.
+    if (worker && tracking) {
       patch.drawImage(video, 0, 0, 192, 108);
       latest = patch.getImageData(0, 0, 192, 108);
       if (motion && performance.now() - motion.time < 140) {
@@ -181,10 +185,13 @@ async function startHandInput(video, onResult, onError) {
       if (!worker || stopped) return;
       clearTimeout(timer);
       if (data.error) return fallback(data.error);
+      let result;
       try {
         if (data.ready) return;
         warmedUp = true;
         const tip = data.landmarks[0]?.[8];
+        tracking = Boolean(tip);
+        if (!tracking) latest = null;
         const source = submitted;
         const caughtUp = tip && source && latest !== source
           ? trackPatch(source, latest, tip, motion?.previous || tip) : tip;
@@ -194,11 +201,13 @@ async function startHandInput(video, onResult, onError) {
         const keepPosition = !caughtUp && tip && recent && performance.now() - motion.time < 140 &&
           Math.hypot((tip.x - recent.x) * 192, (tip.y - recent.y) * 108) < 9;
         motion = caughtUp && source ? { source, tip, previous: caughtUp, time: performance.now() } : null;
-        onResult({ image: video, multiHandLandmarks: data.landmarks, trackedTip: keepPosition ? recent : caughtUp });
+        result = { image: video, multiHandLandmarks: data.landmarks, trackedTip: keepPosition ? recent : caughtUp };
       } finally {
+        // Start the newest waiting frame before drawing or taking an undo snapshot.
         busy = false;
         sendLatest();
       }
+      onResult(result);
     };
   } catch (err) {
     if (video.paused) {
