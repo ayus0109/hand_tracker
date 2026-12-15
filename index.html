@@ -15,7 +15,7 @@
   <script src="hand-input.js?v=2"></script>
   <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
 
-  <link rel="stylesheet" href="style.css?v=tracking5" />
+  <link rel="stylesheet" href="style.css?v=dock1" />
 </head>
 <body class="mode-camera">
 
@@ -148,7 +148,7 @@
         </button>
       </div>
 
-      <div class="toolbar-divider"></div>
+      <div class="toolbar-divider row-break"></div>
 
       <!-- Designer Color Palette Studio -->
       <div class="toolbar-group color-group" id="colorGroup">
@@ -250,8 +250,10 @@
           </svg>
         </button>
 
-        <div class="toolbar-divider"></div>
+      </div>
 
+      <div class="toolbar-divider"></div>
+      <div class="toolbar-group" id="exportGroup" role="group" aria-label="Export and help">
         <!-- Exports -->
         <button class="action-btn accent-btn" id="btnExportPng" data-tooltip="Save Image (S)" title="Download PNG">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -306,7 +308,7 @@
         </svg>
       </button>
     </div>
-    <button class="action-btn danger-hover" id="btnClear" title="Clear screen (C) · Undo with Ctrl+Z" aria-keyshortcuts="C">
+    <button class="action-btn danger-hover" id="btnClear" title="Clear screen (C) · Undo with Ctrl+Z" aria-label="Clear screen" aria-keyshortcuts="C">
       <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true">
         <path d="M3 6h18M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6M9 6V3h6v3M10 10v8m4-8v8"/>
       </svg>
@@ -572,6 +574,6 @@
   <script src="gesture-weights.js?v=1"></script>
   <script src="gesture-classifier.js?v=1"></script>
   <script src="ink-recognition.js?v=tracking3"></script>
-  <script src="app.js?v=tracking5"></script>
+  <script src="app.js?v=dock1"></script>
 </body>
 </html>

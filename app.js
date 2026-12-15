@@ -87,6 +87,21 @@ const cursorEraserRing = document.getElementById('cursorEraserRing');
 const dwellFillCircle = document.getElementById('dwellFillCircle');
 
 const toolbarWrapper = document.getElementById('toolbarWrapper');
+// The dock can wrap or collapse. Keep hand, pointer and toast bounds in sync
+// without reading layout on every camera frame.
+let toolbarBottom = 0;
+function measureToolbar() {
+  toolbarBottom = Math.ceil(toolbarWrapper.getBoundingClientRect().bottom) + 5;
+  document.documentElement.style.setProperty('--dock-bottom', toolbarBottom + 'px');
+}
+new ResizeObserver(measureToolbar).observe(toolbarWrapper);
+window.addEventListener('resize', measureToolbar);
+measureToolbar();
+toolbarWrapper.querySelectorAll('button[title], input[type=color]').forEach(control => {
+  if (!control.hasAttribute('aria-label')) {
+    control.setAttribute('aria-label', control.title || 'Custom color');
+  }
+});
 const collapsedCapsule = document.getElementById('collapsedCapsule');
 const capsuleToolLabel = document.getElementById('capsuleToolLabel');
 const capsuleColorDot = document.getElementById('capsuleColorDot');
@@ -1056,7 +1071,7 @@ function checkToolbarHover(cursorPt, isPinching) {
   }
 
   const el = document.elementFromPoint(cursorPt.x, cursorPt.y);
-  const targetBtn = el ? el.closest('.tool-btn, .color-swatch, .size-btn, .action-btn, .color-picker-label') : null;
+  const targetBtn = el?.closest('.toolbar-wrapper button, .color-picker-label, .collapsed-capsule');
 
   if (!targetBtn) {
     resetDwell();
@@ -1446,7 +1461,7 @@ function onHandResults(results) {
     const point = smoothPoint({ x: (1 - tip.x) * innerWidth, y: tip.y * innerHeight });
     if (point === STATE.prevPoint) return;
     moveCursor(point);
-    if (point.y >= 95 && STATE.tool === 'pen' && STATE.strokeInProgress &&
+    if (point.y >= toolbarBottom && STATE.tool === 'pen' && STATE.strokeInProgress &&
         (STATE.currentGesture === 'DRAW' || (STATE.pinchToDraw && STATE.currentGesture === 'PINCH'))) {
       STATE.currentStrokePoints.push(point);
       drawSmoothStrokeSegment(STATE.currentStrokePoints, STATE.color, STATE.size, false, false);
@@ -1529,7 +1544,7 @@ function onHandResults(results) {
   // 3. Test Toolbar Interaction
   if (isMouseDown) return;
 
-  const inToolbarArea = smoothed.y < 95;
+  const inToolbarArea = smoothed.y < toolbarBottom;
   if (inToolbarArea) {
     finishStroke();
     if (gesture === 'SELECT' || gesture === 'PINCH') checkToolbarHover(smoothed, gesture === 'PINCH');
@@ -1696,7 +1711,7 @@ window.addEventListener('keydown', (e) => {
 // =========================================================
 let isMouseDown = false;
 window.addEventListener('mousedown', (e) => {
-  if (e.clientY < 95 || e.target.closest('.toolbar-wrapper, .status-hud, .pip-container, .guide-modal')) return;
+  if (e.clientY < toolbarBottom || e.target.closest('.toolbar-wrapper, .status-hud, .pip-container, .guide-modal')) return;
   isMouseDown = true;
   initAudio();
   const pt = { x: e.clientX, y: e.clientY };
