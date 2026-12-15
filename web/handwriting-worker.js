@@ -49,14 +49,27 @@ async function loadReader(report, backup) {
   });
 }
 
-self.addEventListener('message', async ({ data: { id, image, backup } }) => {
+function cleanHandwritingText(raw) {
+  let text = (raw || '').trim().replace(/\s+/g, ' ');
+  // TrOCR IAM frequently appends a spurious '.' or ',' at the end of isolated words.
+  if (text.length > 1 && !text.includes('. ') && /[a-z0-9][.,;:]$/i.test(text)) {
+    text = text.slice(0, -1).trim();
+  }
+  return text;
+}
+
+self.addEventListener('message', async ({ data: { id, image, backup, preload } }) => {
   const report = status => self.postMessage({ id, status });
   try {
     if (!reader) reader = await loadReader(report, backup);
-    report('Reading the selected handwriting…');
+    if (preload) {
+      self.postMessage({ id, ready: true });
+      return;
+    }
+    report('Reading handwriting…');
     const input = new RawImage(image.data, image.width, image.height, 1).rgb();
-    const [result] = await reader(input, { max_new_tokens: 48 });
-    self.postMessage({ id, text: result?.generated_text?.trim() || '' });
+    const [result] = await reader(input, { max_new_tokens: 48, num_beams: 3, early_stopping: true });
+    self.postMessage({ id, text: cleanHandwritingText(result?.generated_text) });
   } catch (error) {
     console.error('AirScribe handwriting recognition:', error);
     self.postMessage({ id, failed: true, stage: reader ? 'reading' : 'loading' });

@@ -139,5 +139,25 @@ test('crops transparent space and produces black ink on padded white for handwri
   assert.ok(converted.width > ink.width);
   assert.equal(converted.data.length, converted.width * converted.height);
   assert.equal(converted.data[0], 255);
-  assert.ok(converted.data.includes(0));
+  assert.ok(converted.data.some(v => v < 64));
+});
+
+test('does not hijack wide cursive ribbons or narrow multi-stroke words as shapes or single letters', () => {
+  // Simulate a wide cursive word ribbon with internal loops (5 peaks, wide aspect > 3.5)
+  const cursiveRibbon = drawFixture([
+    [[20, 110], [40, 50], [60, 110], [85, 65], [105, 110], [130, 55], [155, 110], [180, 60], [205, 110]],
+    [[35, 95], [75, 80], [115, 95], [150, 80], [190, 95]],
+  ], 3);
+  const ink = extractInk(cursiveRibbon);
+  assert.equal(detectShape(ink), null);
+  assert.equal(classifyInk(ink, false), null);
+
+  // Two distinct characters side-by-side in a narrow box ("hi") must route to TrOCR, not readLetter
+  const shortWord = drawFixture([
+    [[55, 45], [55, 125]],
+    [[55, 90], [82, 90], [82, 125]],
+    [[108, 82], [108, 125]],
+    [[108, 56], [108, 58]],
+  ], 3);
+  assert.equal(classifyInk(extractInk(shortWord), false), null);
 });

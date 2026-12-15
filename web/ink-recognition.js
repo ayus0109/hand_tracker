@@ -23,26 +23,112 @@
     const inkWidth = right - left + 1;
     const inkHeight = bottom - top + 1;
     const mask = new Uint8Array(inkWidth * inkHeight);
+    const alpha = new Uint8Array(inkWidth * inkHeight);
     for (let y = 0; y < inkHeight; y++) {
       for (let x = 0; x < inkWidth; x++) {
         const source = ((y + top) * width + x + left) * 4 + 3;
-        mask[y * inkWidth + x] = Number(data[source] >= alphaThreshold);
+        const a = data[source];
+        alpha[y * inkWidth + x] = a;
+        mask[y * inkWidth + x] = Number(a >= alphaThreshold);
       }
     }
-    return { mask, width: inkWidth, height: inkHeight, left, top };
+    return { mask, alpha, width: inkWidth, height: inkHeight, left, top };
   }
 
   function handwritingImage(ink) {
-    const padding = Math.max(6, Math.round(ink.height * 0.16));
-    const width = ink.width + 2 * padding;
-    const height = ink.height + 2 * padding;
-    const data = new Uint8Array(width * height).fill(255);
-    for (let y = 0; y < ink.height; y++) {
-      for (let x = 0; x < ink.width; x++) {
-        if (ink.mask[y * ink.width + x]) data[(y + padding) * width + x + padding] = 0;
+    const { mask, width, height, alpha } = ink;
+
+    // Estimate average horizontal stroke width to guard thin air strokes from breaking during 384x384 ViT resize
+    let runs = 0;
+    let runLen = 0;
+    for (let y = 0; y < height; y += 2) {
+      let x = 0;
+      while (x < width) {
+        if (mask[y * width + x]) {
+          const st = x;
+          while (x < width && mask[y * width + x]) x++;
+          runLen += (x - st);
+          runs++;
+        } else x++;
       }
     }
-    return { data, width, height };
+    const estStroke = runs ? runLen / runs : 4;
+    const downscale = Math.max(width / 384, height / 384, 1);
+    const minEffective = 2.6 * downscale;
+    const maxRadius = width < 180 ? 1 : 2;
+    const dilateR = estStroke < minEffective
+      ? Math.min(maxRadius, Math.ceil((minEffective - estStroke) * 0.5))
+      : 0;
+
+    let w = width;
+    let h = height;
+    let gray = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      gray[i] = alpha ? (255 - alpha[i]) : (mask[i] ? 0 : 255);
+    }
+
+    if (dilateR > 0) {
+      const dw = w + 2 * dilateR;
+      const dh = h + 2 * dilateR;
+      const dilated = new Uint8Array(dw * dh).fill(255);
+      for (let y = 0; y < h; y++) {
+        for (let x = 0; x < w; x++) {
+          const v = gray[y * w + x];
+          if (v >= 245) continue;
+          for (let dy = -dilateR; dy <= dilateR; dy++) {
+            for (let dx = -dilateR; dx <= dilateR; dx++) {
+              if (dx * dx + dy * dy <= dilateR * dilateR + 0.5) {
+                const idx = (y + dilateR + dy) * dw + (x + dilateR + dx);
+                const val = (dx === 0 && dy === 0) ? v : Math.min(255, v + 24);
+                if (val < dilated[idx]) dilated[idx] = val;
+              }
+            }
+          }
+        }
+      }
+      gray = dilated;
+      w = dw;
+      h = dh;
+    }
+
+    // Light anti-aliased edge smoothing matching IAM handwritten scans while keeping dark ink crisp
+    const soft = new Uint8Array(w * h).fill(255);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const center = gray[y * w + x];
+        let sum = 0;
+        let weight = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          const yy = y + dy;
+          if (yy < 0 || yy >= h) continue;
+          for (let dx = -1; dx <= 1; dx++) {
+            const xx = x + dx;
+            if (xx < 0 || xx >= w) continue;
+            const wt = (dx === 0 && dy === 0) ? 4 : (dx === 0 || dy === 0 ? 2 : 1);
+            sum += gray[yy * w + xx] * wt;
+            weight += wt;
+          }
+        }
+        const avg = Math.round(sum / weight);
+        soft[y * w + x] = avg > 242 ? 255 : Math.min(center, Math.max(0, Math.round(avg * 0.72)));
+      }
+    }
+
+    // Preserve readable aspect inside TrOCR's non-uniform 384x384 ViT resize
+    const padY = Math.max(14, Math.round(h * 0.24));
+    const padX = Math.max(20, Math.round(h * 0.30));
+    let outW = w + 2 * padX;
+    let outH = h + 2 * padY;
+    if (outW > outH * 2.5) outH = Math.round(outW / 2.5);
+    if (outH > outW * 1.4) outW = Math.round(outH * 1.4);
+
+    const offX = Math.floor((outW - w) / 2);
+    const offY = Math.floor((outH - h) / 2);
+    const data = new Uint8Array(outW * outH).fill(255);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) data[(y + offY) * outW + (x + offX)] = soft[y * w + x];
+    }
+    return { data, width: outW, height: outH };
   }
 
   function sampleInk(ink) {
@@ -271,11 +357,67 @@
     return matches.length > points.length * .86;
   }
 
+  // Topological scan profile separates open handwriting words & cursive loops
+  // from simple lines, polygons, and stars without blocking test shapes.
+  function inkProfile({ mask, width, height }) {
+    let colNonZero = 0, colMulti = 0, maxColRuns = 0;
+    const colHasInk = new Uint8Array(width);
+    for (let x = 0; x < width; x++) {
+      let runs = 0, prev = 0;
+      for (let y = 0; y < height; y++) {
+        const v = mask[y * width + x];
+        if (v) colHasInk[x] = 1;
+        if (v && !prev) runs++;
+        prev = v;
+      }
+      if (runs > 0) {
+        colNonZero++;
+        if (runs >= 2) colMulti++;
+        if (runs > maxColRuns) maxColRuns = runs;
+      }
+    }
+    let rowNonZero = 0, rowMulti = 0;
+    for (let y = 0; y < height; y++) {
+      let runs = 0, prev = 0;
+      const row = y * width;
+      for (let x = 0; x < width; x++) {
+        const v = mask[row + x];
+        if (v && !prev) runs++;
+        prev = v;
+      }
+      if (runs > 0) {
+        rowNonZero++;
+        if (runs >= 2) rowMulti++;
+      }
+    }
+    let xClusters = 0, inCluster = false, emptyGap = 0;
+    const gapLimit = Math.max(2, Math.round(height * 0.04));
+    for (let x = 0; x < width; x++) {
+      if (colHasInk[x]) {
+        if (!inCluster) { xClusters++; inCluster = true; }
+        emptyGap = 0;
+      } else if (inCluster) {
+        emptyGap++;
+        if (emptyGap >= gapLimit) inCluster = false;
+      }
+    }
+    return {
+      colMultiFrac: colMulti / (colNonZero || 1),
+      rowMultiFrac: rowMulti / (rowNonZero || 1),
+      maxColRuns,
+      xClusters,
+      aspect: width / (height || 1),
+    };
+  }
+
   function findShape(ink) {
     if (Math.max(ink.width, ink.height) < 26) return null;
+    const profile = inkProfile(ink);
     const { points, width, height } = sampleInk(ink);
     if (points.length < 12) return null;
     if (isLine(points)) {
+      // Cursive words with aspect > 4:1 look flat to PCA variance; block if looping crossings exist
+      if (profile.maxColRuns >= 2 && profile.colMultiFrac >= 0.14 && profile.rowMultiFrac >= 0.14) return null;
       const horizontal = width >= height;
       const along = p => horizontal ? p.x : p.y;
       const across = p => horizontal ? p.y : p.x;
@@ -288,17 +430,26 @@
     if (Math.min(width, height) < 12) return null;
     const diagonal = Math.hypot(width, height);
     const corners = simplifyHull(convexHull(points), diagonal * 0.055);
-    if (corners.length === 5 && fitsStar(points, corners, diagonal)) return { name: 'Star' };
+    const compactShape = profile.aspect >= 0.54 && profile.aspect <= 1.85;
+    if (corners.length === 5 && compactShape && fitsStar(points, corners, diagonal)) {
+      return { name: 'Star' };
+    }
     const vertices = corners.map(p => [p.x / (width - 1), p.y / (height - 1)]);
     const diamond = corners.length === 4 && vertices.every(([x,y]) =>
       Math.min(Math.abs(x - .5), Math.abs(y - .5)) < .17);
     const polygon = corners.length === 3 ? 'Triangle' : diamond ? 'Diamond'
       : corners.length === 4 && hasRightAngles(corners) ? 'Rectangle'
       : corners.length === 5 ? 'Pentagon' : corners.length === 6 ? 'Hexagon' : null;
-    if (polygon && fitsPolygon(points, corners, diagonal * (corners.length >= 5 ? .052 : .07))) {
-      return { name: polygon, corners: vertices };
+    if (polygon) {
+      if (['Diamond', 'Pentagon', 'Hexagon'].includes(polygon) && !compactShape) return null;
+      if (polygon === 'Rectangle' && profile.colMultiFrac < 0.50 && profile.rowMultiFrac < 0.50) return null;
+      if (fitsPolygon(points, corners, diagonal * (corners.length >= 5 ? .052 : .07))) {
+        return { name: polygon, corners: vertices };
+      }
     }
-    if (fitsOval(points, width, height)) return { name: 'Circle or oval' };
+    if ((profile.aspect <= 2.2 || profile.colMultiFrac >= 0.60) && fitsOval(points, width, height)) {
+      return { name: 'Circle or oval' };
+    }
     return null;
   }
 
@@ -376,9 +527,14 @@
     if (!lettersOnly && shape) return { shape };
     if (lettersOnly && shape?.name === 'Circle or oval') return { word: 'O' };
     if (lettersOnly && shape?.name === 'Line' && ink.height > 3 * ink.width) return { word: 'I' };
-    if (lettersOnly || ink.width <= ink.height * 1.35) {
+    const profile = inkProfile(ink);
+    // In general Smart Pen mode, only snap single isolated glyphs (xClusters === 1, square-ish aspect)
+    // so short cursive words ("hi", "in", "no", "cat") route straight to TrOCR.
+    if (lettersOnly || (profile.xClusters === 1 && ink.width <= ink.height * 1.15)) {
       const letter = readLetter(ink);
-      if (letter && (lettersOnly || letter.probability >= .5)) return { word: letter.text };
+      if (letter && (lettersOnly || (letter.probability >= .5 && (profile.maxColRuns <= 2 || letter.probability >= .85)))) {
+        return { word: letter.text };
+      }
     }
     return null;
   }

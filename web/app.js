@@ -128,6 +128,7 @@ const toastMessage = document.getElementById('toastMessage');
 const toastIcon = document.getElementById('toastIcon');
 const pipContainer = document.getElementById('pipContainer');
 const themeModeLabel = document.getElementById('themeModeLabel');
+const aiStatusText = document.getElementById('aiStatusText');
 
 // Finger telemetry nodes
 const fingerNodes = {
@@ -820,8 +821,9 @@ function queueStroke(points) {
     bottom = Math.max(bottom, Math.ceil(y + pad));
   }
   const prev = inkGroup;
-  const gapX = prev?.incomplete ? 0 : 64;
-  const gapY = prev?.incomplete ? 0 : 30;
+  const strokeHeight = Math.max(bottom - top, prev ? (prev.bottom - prev.top) : 0);
+  const gapX = prev?.incomplete ? 0 : Math.max(84, Math.round(strokeHeight * 0.85));
+  const gapY = prev?.incomplete ? 0 : Math.max(38, Math.round(strokeHeight * 0.45));
   let before = STATE.undoStack.at(-1);
   if (prev && prev.color === STATE.color && prev.size === STATE.size &&
       left <= prev.right + gapX && right >= prev.left - gapX &&
@@ -833,7 +835,7 @@ function queueStroke(points) {
     before = prev.before;
   }
   inkGroup = { left, top, right, bottom, before, color: STATE.color, size: STATE.size };
-  recognitionTimer = setTimeout(correctInk, 1400);
+  recognitionTimer = setTimeout(correctInk, 1750);
 }
 
 function correctInk() {
@@ -973,20 +975,38 @@ function replaceInk({ before, color, size, x, y, w, h, left, top, right, bottom 
   drawCtx.restore();
 }
 
-function handleHandwritingResult({ id, status, text, failed, stage }) {
+function setAiStatus(msg) {
+  if (aiStatusText) aiStatusText.textContent = msg;
+}
+
+function handleHandwritingResult({ id, status, text, failed, ready, stage }) {
+  if (ready) {
+    setAiStatus('AI Ready');
+    if (handwritingJob && handwritingJob.id === id) handwritingJob = null;
+    if (pendingRead) {
+      const next = pendingRead;
+      pendingRead = null;
+      startHandwriting(next);
+    }
+    return;
+  }
   const job = handwritingJob;
   if (!job || id !== job.id) return;
   clearTimeout(job.timer);
   if (status) {
+    setAiStatus(status === '…' ? 'Reading cursive…' : status);
     job.timer = setTimeout(() => handleHandwritingResult({ id, failed: true }), 75000);
     return;
   }
 
   handwritingJob = null;
+  setAiStatus('AI Ready');
   if (failed) {
     handwritingWorker?.terminate();
     handwritingWorker = null;
-    if (!job.obsolete && !job.backup && stage !== 'reading') return startHandwriting(job.request, true);
+    if (!job.obsolete && !job.backup && stage !== 'reading' && job.request) {
+      return startHandwriting(job.request, true);
+    }
   }
   if (!job.obsolete && !failed && text && /[a-z0-9]/i.test(text) && text.length <= 48) {
     replaceInk(job.request.box, null, text);
@@ -998,25 +1018,43 @@ function handleHandwritingResult({ id, status, text, failed, stage }) {
   }
 }
 
+function ensureHandwritingWorker() {
+  if (handwritingWorker) return handwritingWorker;
+  const worker = new Worker('handwriting-worker.js?v=3', { type: 'module' });
+  handwritingWorker = worker;
+  worker.addEventListener('message', ({ data }) => handleHandwritingResult(data));
+  const onFailure = () => {
+    if (worker === handwritingWorker) {
+      handleHandwritingResult({ id: handwritingJob?.id, failed: true, stage: 'worker' });
+    }
+  };
+  worker.addEventListener('error', onFailure);
+  worker.addEventListener('messageerror', onFailure);
+  return worker;
+}
+
+function preloadHandwriting() {
+  if (typeof location !== 'undefined' && location.protocol === 'file:') return;
+  if (handwritingWorker || handwritingJob) return;
+  try {
+    const id = ++nextHandwritingId;
+    handwritingJob = { id, request: null, backup: false };
+    setAiStatus('Warming cursive AI…');
+    ensureHandwritingWorker().postMessage({ id, preload: true, backup: false });
+  } catch {
+    handwritingJob = null;
+    setAiStatus('AI Ready');
+  }
+}
+
 function startHandwriting(request, backup = false) {
   const id = ++nextHandwritingId;
   handwritingJob = { id, request, backup };
   handleHandwritingResult({ id, status: '…' });
   try {
-    if (!handwritingWorker) {
-      const worker = new Worker('handwriting-worker.js?v=2', { type: 'module' });
-      handwritingWorker = worker;
-      worker.addEventListener('message', ({ data }) => handleHandwritingResult(data));
-      const onFailure = () => {
-        if (worker === handwritingWorker) {
-          handleHandwritingResult({ id: handwritingJob?.id, failed: true, stage: 'worker' });
-        }
-      };
-      worker.addEventListener('error', onFailure);
-      worker.addEventListener('messageerror', onFailure);
-    }
+    const worker = ensureHandwritingWorker();
     const image = InkRecognition.handwritingImage(request.ink);
-    handwritingWorker.postMessage({ id, image, backup }, [image.data.buffer]);
+    worker.postMessage({ id, image, backup }, [image.data.buffer]);
   } catch {
     handleHandwritingResult({ id, failed: true, stage: 'worker' });
   }
@@ -1951,4 +1989,5 @@ async function initCameraAndTracker() {
 // Start Application on Load
 window.addEventListener('DOMContentLoaded', () => {
   initCameraAndTracker();
+  if (autoFix) setTimeout(preloadHandwriting, 1200);
 });
