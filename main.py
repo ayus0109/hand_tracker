@@ -37,6 +37,8 @@ class VirtualWhiteboardApp:
         self.fps = 0.0
         self.prev_time = time.time()
         self.is_running = False
+        self.thumbs_up_start = None
+        self.thumbs_up_cleared = False
 
         # Mouse fallback support
         self.mouse_cursor = None
@@ -178,8 +180,24 @@ class VirtualWhiteboardApp:
                 else:
                     self.ui.check_interaction(None, False, self.canvas_engine)
 
+            # 4b. Thumbs-up held for 1.0s clears the canvas cleanly
+            if gesture == "THUMBS_UP":
+                self.canvas_engine.finish_stroke()
+                now_mono = time.monotonic()
+                if self.thumbs_up_start is None:
+                    self.thumbs_up_start = now_mono
+                    self.thumbs_up_cleared = False
+                elif (now_mono - self.thumbs_up_start) >= 1.0 and not self.thumbs_up_cleared:
+                    self.canvas_engine.clear()
+                    self.ui.play_sound("clear")
+                    self.ui.show_toast("Canvas Cleared (Thumbs Up)")
+                    self.thumbs_up_cleared = True
+            else:
+                self.thumbs_up_start = None
+                self.thumbs_up_cleared = False
+
             # 5. Process Drawing on Canvas (Only outside toolbar)
-            if not in_toolbar:
+            if not in_toolbar and gesture != "THUMBS_UP":
                 self.canvas_engine.process_point(cursor_pt, gesture)
             else:
                 self.canvas_engine.finish_stroke()

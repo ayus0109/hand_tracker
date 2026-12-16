@@ -176,7 +176,7 @@ class HandTracker:
         smooth_tip = self._smooth_coordinates(raw_index_tip, is_drawing_gesture)
 
         # Classify gesture with ergonomics support
-        gesture = self._classify_gesture(fingers_up, pinch_dist, is_z_touching)
+        gesture = self._classify_gesture(fingers_up, pinch_dist, is_z_touching, landmarks)
 
         return {
             "detected": True,
@@ -232,7 +232,7 @@ class HandTracker:
 
         return fingers
 
-    def _classify_gesture(self, fingers_up, pinch_dist, is_z_touching=False):
+    def _classify_gesture(self, fingers_up, pinch_dist, is_z_touching=False, landmarks=None):
         """
         Translates finger states into high-level whiteboard gestures:
         Supports both natural index finger drawing and Apple Vision Pro pinch-to-draw.
@@ -243,6 +243,14 @@ class HandTracker:
         # 1. Quick Eraser: Open hand (4 or 5 fingers up) or Index+Middle+Ring up
         if num_extended >= 4 or (index and middle and ring and not pinky):
             return "ERASER"
+
+        # 1b. Thumbs-up clear gesture (thumb up only, tip above knuckle/index MCP)
+        if thumb and not index and not middle and not ring and not pinky:
+            if landmarks is None or (
+                landmarks[self.THUMB_TIP][1] < landmarks[self.THUMB_MCP][1]
+                and landmarks[self.THUMB_TIP][1] < landmarks[self.INDEX_MCP][1]
+            ):
+                return "THUMBS_UP"
 
         # 2. Pinch-to-Draw Mode (Vision Pro style)
         if self.pinch_to_draw:

@@ -18,7 +18,8 @@ GROUPS = {
     "SELECT": ["peace", "peace_inverted", "two_up", "two_up_inverted", "three2"],
     "ERASER": ["four", "palm", "stop", "stop_inverted", "three"],
     "FIST": ["fist"],
-    "NONE": ["call", "dislike", "like", "rock", "ok"],
+    "THUMBS_UP": ["like"],
+    "NONE": ["call", "dislike", "rock", "ok"],
 }
 # Distances in the image plane are invariant to mirroring and in-plane rotation.
 PAIRS = [(tip, other) for tip in range(4, 21, 4) for other in (0, tip-3, tip-2)]

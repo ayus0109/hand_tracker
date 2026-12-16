@@ -178,8 +178,10 @@ test('slow curved writing glides cleanly under One Euro hysteresis without stair
 test('corner-preserving splines curve arcs, keep sharp turns crisp, and reject 1-frame draw glitches', () => {
   const ops = [];
   const noop = () => {};
+  let clearCalls = 0;
   const ctxMock = {
-    save: noop, restore: noop, clearRect: noop, drawImage: noop, strokeRect: noop,
+    save: noop, restore: noop, drawImage: noop, strokeRect: noop,
+    clearRect: () => { clearCalls++; },
     beginPath: noop, stroke: noop, fill: noop, arc: noop, scale: noop, translate: noop,
     moveTo: (x, y) => ops.push(['M', x, y]),
     lineTo: (x, y) => ops.push(['L', x, y]),
@@ -215,10 +217,10 @@ test('corner-preserving splines curve arcs, keep sharp turns crisp, and reject 1
   };
   sandbox.globalThis = sandbox;
   vm.runInNewContext(
-    appCode + '\nglobalThis.__testApi = { STATE, drawSmoothStrokeSegment, stabilizeGestureState };',
+    appCode + '\nglobalThis.__testApi = { STATE, drawSmoothStrokeSegment, stabilizeGestureState, handleThumbsUpHold };',
     sandbox
   );
-  const { STATE, drawSmoothStrokeSegment, stabilizeGestureState } = sandbox.globalThis.__testApi;
+  const { STATE, drawSmoothStrokeSegment, stabilizeGestureState, handleThumbsUpHold } = sandbox.globalThis.__testApi;
 
   // Smooth curve -> quadraticCurveTo runs during stroke
   STATE.strokeInProgress = true;
@@ -247,4 +249,20 @@ test('corner-preserving splines curve arcs, keep sharp turns crisp, and reject 1
   assert.equal(stabilizeGestureState('ERASER', 0.95), 'NONE');
   assert.equal(stabilizeGestureState('ERASER', 0.95), 'NONE');
   assert.equal(stabilizeGestureState('ERASER', 0.95), 'ERASER');
+
+  // Thumbs-up 1s hold clears screen once after 1000ms and resets cleanly
+  assert.equal(stabilizeGestureState('THUMBS_UP', 0.95), 'NONE');
+  assert.equal(stabilizeGestureState('THUMBS_UP', 0.95), 'THUMBS_UP');
+  clearCalls = 0;
+  assert.equal(handleThumbsUpHold('THUMBS_UP', 1000), true);
+  assert.equal(clearCalls, 0);
+  handleThumbsUpHold('THUMBS_UP', 1700);
+  assert.equal(clearCalls, 0, 'must wait full 1.0s before clearing');
+  handleThumbsUpHold('THUMBS_UP', 2050);
+  assert.ok(clearCalls > 0, 'must clear once 1.0s hold completes');
+  const clearedSnapshot = clearCalls;
+  handleThumbsUpHold('THUMBS_UP', 2600);
+  assert.equal(clearCalls, clearedSnapshot, 'must not repeatedly clear during same hold');
+  handleThumbsUpHold('NONE', 2700);
+  assert.equal(STATE.thumbsUpStartAt, 0);
 });

@@ -10,6 +10,7 @@
 // =========================================================
 const CONFIG = {
   dwellTimeMs: 400,
+  thumbsUpHoldMs: 1000,
   pinchThresholdNorm: 0.052,
   maxHistoryStates: 30,
   laserFadeDurationMs: 1200,
@@ -38,13 +39,15 @@ const STATE = {
   isDrawingShape: false,
 
   // Gesture State & temporal hysteresis
-  currentGesture: 'NONE', // 'DRAW', 'SELECT', 'ERASER', 'PINCH', 'FIST'
+  currentGesture: 'NONE', // 'DRAW', 'SELECT', 'ERASER', 'PINCH', 'FIST', 'THUMBS_UP'
   fingersUp: [false, false, false, false, false], // [Thumb, Index, Middle, Ring, Pinky]
   lastHandSeenAt: 0,
   lastRawTip: null,
   outlierSkips: 0,
   candidateGesture: null,
   candidateCount: 0,
+  thumbsUpStartAt: 0,
+  thumbsUpCleared: false,
   lastFingersRendered: null,
   lastEraserMode: null,
 
@@ -1115,6 +1118,7 @@ function stabilizeGestureState(rawGesture, confidence = 1) {
 
   let required = 1;
   if (rawGesture === 'ERASER') required = 3;
+  else if (rawGesture === 'THUMBS_UP') required = 2;
   else if (curr === 'DRAW' && rawGesture !== 'PINCH') required = 4;
   else if (rawGesture === 'DRAW' && confidence < 0.70) required = 2;
 
@@ -1162,17 +1166,24 @@ function classifyGestures(landmarks) {
 
   let rawGesture = 'NONE';
   let confidence = 1;
+  const thumbUpPose = thumb && !index && !middle && !ring && !pinky
+    && landmarks[4].y < landmarks[2].y && landmarks[4].y < landmarks[5].y;
   const prediction = predictGesture(landmarks, videoElement.videoWidth || 640, videoElement.videoHeight || 360);
   if (prediction) {
     confidence = prediction.confidence;
     // Pinching is a continuous distance, separate from the learned static poses.
     const threshold = STATE.currentGesture === 'PINCH' ? .19 : .13;
-    if (prediction.pinch < threshold && prediction.gesture !== 'FIST') {
+    if (prediction.pinch < threshold && prediction.gesture !== 'FIST' && prediction.gesture !== 'THUMBS_UP') {
       rawGesture = 'PINCH';
       confidence = 1;
+    } else if (prediction.gesture === 'THUMBS_UP') {
+      rawGesture = (prediction.confidence >= .70 && landmarks[4].y < landmarks[2].y && landmarks[4].y < landmarks[5].y)
+        ? 'THUMBS_UP' : 'NONE';
     } else if (prediction.gesture === 'ERASER') {
       // Require a clear open hand before allowing destructive erasure.
       rawGesture = prediction.confidence >= .9 ? 'ERASER' : 'NONE';
+    } else if (thumbUpPose && prediction.gesture === 'NONE') {
+      rawGesture = 'THUMBS_UP';
     } else {
       rawGesture = prediction.confidence >= .55 ? prediction.gesture : 'NONE';
     }
@@ -1183,7 +1194,8 @@ function classifyGestures(landmarks) {
   const pinchDist = Math.hypot(landmarks[8].x - landmarks[4].x, landmarks[8].y - landmarks[4].y);
   const isPinch = pinchDist < CONFIG.pinchThresholdNorm;
 
-  if (isPinch) rawGesture = 'PINCH';
+  if (thumbUpPose) rawGesture = 'THUMBS_UP';
+  else if (isPinch) rawGesture = 'PINCH';
   else if (numExtended >= 4 || (index && middle && ring && !pinky)) rawGesture = 'ERASER';
   else if (index && middle && !ring && !pinky) rawGesture = 'SELECT';
   else if (index && !middle && !ring && !pinky) rawGesture = 'DRAW';
@@ -1622,6 +1634,36 @@ function moveCursor(point) {
   virtualCursor.style.transform = `translate3d(${point.x}px, ${point.y}px, 0) translate(-50%, -50%)`;
 }
 
+function handleThumbsUpHold(gesture, now) {
+  if (gesture !== 'THUMBS_UP') {
+    if (STATE.thumbsUpStartAt) {
+      STATE.thumbsUpStartAt = 0;
+      STATE.thumbsUpCleared = false;
+      if (!STATE.hoveredElement && dwellFillCircle) {
+        dwellFillCircle.style.strokeDashoffset = 2 * Math.PI * 20;
+      }
+    }
+    return false;
+  }
+  finishStroke();
+  if (!STATE.thumbsUpStartAt) {
+    STATE.thumbsUpStartAt = now;
+    STATE.thumbsUpCleared = false;
+  }
+  const elapsed = now - STATE.thumbsUpStartAt;
+  const progress = Math.min(1, elapsed / CONFIG.thumbsUpHoldMs);
+  if (dwellFillCircle) {
+    const circ = 2 * Math.PI * 20;
+    dwellFillCircle.style.strokeDashoffset = STATE.thumbsUpCleared ? circ : circ * (1 - progress);
+  }
+  if (progress >= 1 && !STATE.thumbsUpCleared) {
+    STATE.thumbsUpCleared = true;
+    clearCanvas();
+    showToast('Canvas Cleared (Thumbs Up 1s)', '👍');
+  }
+  return true;
+}
+
 function onHandResults(results) {
   if (results.motionTip) {
     // Optical tracking may continue an existing stroke, never start one,
@@ -1677,6 +1719,7 @@ function onHandResults(results) {
     STATE.outlierSkips = 0;
     STATE.candidateGesture = null;
     STATE.candidateCount = 0;
+    handleThumbsUpHold('NONE', now);
     virtualCursor.classList.remove('visible');
     resetDwell();
     if (!isMouseDown) finishStroke();
@@ -1740,12 +1783,15 @@ function onHandResults(results) {
     ERASER: '🧹',
     PINCH: '🤏',
     FIST: '✊',
+    THUMBS_UP: '👍',
     NONE: '✋',
   };
   if (gesture !== previousGesture) cursorBadge.textContent = badgeMap[gesture] || '✋';
 
   // 3. Test Toolbar Interaction
   if (isMouseDown) return;
+
+  if (handleThumbsUpHold(gesture, now)) return;
 
   const inToolbarArea = smoothed.y < toolbarBottom;
   if (inToolbarArea) {
