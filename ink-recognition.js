@@ -35,10 +35,25 @@
     return { mask, alpha, width: inkWidth, height: inkHeight, left, top };
   }
 
+  function padGrayImage(gray, w, h) {
+    const padY = Math.max(16, Math.round(h * 0.25));
+    const padX = Math.max(22, Math.round(h * 0.34));
+    let outW = w + 2 * padX;
+    let outH = h + 2 * padY;
+    if (outW > outH * 2.6) outH = Math.round(outW / 2.6);
+    if (outH > outW * 1.4) outW = Math.round(outH * 1.4);
+
+    const offX = Math.floor((outW - w) / 2);
+    const offY = Math.floor((outH - h) / 2);
+    const data = new Uint8Array(outW * outH).fill(255);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) data[(y + offY) * outW + (x + offX)] = gray[y * w + x];
+    }
+    return { data, width: outW, height: outH };
+  }
+
   function handwritingImage(ink) {
     const { mask, width, height, alpha } = ink;
-
-    // Estimate average horizontal stroke width to guard thin air strokes from breaking during 384x384 ViT resize
     let runs = 0;
     let runLen = 0;
     for (let y = 0; y < height; y += 2) {
@@ -54,17 +69,16 @@
     }
     const estStroke = runs ? runLen / runs : 4;
     const downscale = Math.max(width / 384, height / 384, 1);
-    const minEffective = 2.6 * downscale;
-    const maxRadius = width < 180 ? 1 : 2;
-    const dilateR = estStroke < minEffective
-      ? Math.min(maxRadius, Math.ceil((minEffective - estStroke) * 0.5))
+    const dilateR = (downscale > 1.2 && estStroke < 2.5 * downscale)
+      ? Math.min(2, Math.ceil((2.5 * downscale - estStroke) * 0.45))
       : 0;
 
     let w = width;
     let h = height;
     let gray = new Uint8Array(w * h);
     for (let i = 0; i < w * h; i++) {
-      gray[i] = alpha ? (255 - alpha[i]) : (mask[i] ? 0 : 255);
+      const a = alpha ? alpha[i] : (mask[i] ? 255 : 0);
+      gray[i] = a >= 24 ? Math.max(0, 255 - a) : 255;
     }
 
     if (dilateR > 0) {
@@ -74,7 +88,7 @@
       for (let y = 0; y < h; y++) {
         for (let x = 0; x < w; x++) {
           const v = gray[y * w + x];
-          if (v >= 245) continue;
+          if (v >= 235) continue;
           for (let dy = -dilateR; dy <= dilateR; dy++) {
             for (let dx = -dilateR; dx <= dilateR; dx++) {
               if (dx * dx + dy * dy <= dilateR * dilateR + 0.5) {
@@ -90,45 +104,76 @@
       w = dw;
       h = dh;
     }
+    return padGrayImage(gray, w, h);
+  }
 
-    // Light anti-aliased edge smoothing matching IAM handwritten scans while keeping dark ink crisp
-    const soft = new Uint8Array(w * h).fill(255);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) {
-        const center = gray[y * w + x];
-        let sum = 0;
-        let weight = 0;
-        for (let dy = -1; dy <= 1; dy++) {
-          const yy = y + dy;
-          if (yy < 0 || yy >= h) continue;
-          for (let dx = -1; dx <= 1; dx++) {
+  // Secondary de-slanted + cross-dilated view for tilted/thin cursive words.
+  function handwritingDeskewImage(ink) {
+    const { mask, width, height, alpha } = ink;
+    let w = width;
+    let h = height;
+    let gray = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) {
+      const a = alpha ? alpha[i] : (mask[i] ? 255 : 0);
+      gray[i] = a >= 24 ? Math.max(0, 255 - a) : 255;
+    }
+
+    // Estimate local vertical-stroke cursive shear k
+    let num = 0;
+    let den = 0;
+    for (let y = 1; y < h - 1; y++) {
+      for (let x = 1; x < w - 1; x++) {
+        if (gray[y * w + x] > 180) continue;
+        for (let dy = 2; dy <= 5 && y + dy < h; dy++) {
+          for (let dx = -3; dx <= 3; dx++) {
             const xx = x + dx;
-            if (xx < 0 || xx >= w) continue;
-            const wt = (dx === 0 && dy === 0) ? 4 : (dx === 0 || dy === 0 ? 2 : 1);
-            sum += gray[yy * w + xx] * wt;
-            weight += wt;
+            if (xx >= 0 && xx < w && gray[(y + dy) * w + xx] <= 180) {
+              num += dx * dy;
+              den += dy * dy;
+            }
           }
         }
-        const avg = Math.round(sum / weight);
-        soft[y * w + x] = avg > 242 ? 255 : Math.min(center, Math.max(0, Math.round(avg * 0.72)));
       }
     }
-
-    // Preserve readable aspect inside TrOCR's non-uniform 384x384 ViT resize
-    const padY = Math.max(14, Math.round(h * 0.24));
-    const padX = Math.max(20, Math.round(h * 0.30));
-    let outW = w + 2 * padX;
-    let outH = h + 2 * padY;
-    if (outW > outH * 2.5) outH = Math.round(outW / 2.5);
-    if (outH > outW * 1.4) outW = Math.round(outH * 1.4);
-
-    const offX = Math.floor((outW - w) / 2);
-    const offY = Math.floor((outH - h) / 2);
-    const data = new Uint8Array(outW * outH).fill(255);
-    for (let y = 0; y < h; y++) {
-      for (let x = 0; x < w; x++) data[(y + offY) * outW + (x + offX)] = soft[y * w + x];
+    const k = den > 0 ? Math.max(-0.32, Math.min(0.32, num / den)) : 0;
+    if (Math.abs(k) > 0.08) {
+      const cy = h / 2;
+      const shiftPad = Math.ceil(Math.abs(k) * cy) + 2;
+      const nw = w + 2 * shiftPad;
+      const deskewed = new Uint8Array(nw * h).fill(255);
+      for (let y = 0; y < h; y++) {
+        const shift = -k * (y - cy);
+        for (let x = 0; x < nw; x++) {
+          const sx = x - shiftPad - shift;
+          const x0 = Math.floor(sx);
+          const f = sx - x0;
+          if (x0 >= 0 && x0 + 1 < w) {
+            deskewed[y * nw + x] = Math.round(gray[y * w + x0] * (1 - f) + gray[y * w + x0 + 1] * f);
+          }
+        }
+      }
+      gray = deskewed;
+      w = nw;
     }
-    return { data, width: outW, height: outH };
+
+    // Gentle 1px 4-neighbor stroke reinforcement to close tiny cursive gaps
+    const dw = w + 2;
+    const dh = h + 2;
+    const d = new Uint8Array(dw * dh).fill(255);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const v = gray[y * w + x];
+        if (v >= 230) continue;
+        for (const [dx, dy] of [[0, 0], [-1, 0], [1, 0], [0, -1], [0, 1]]) {
+          const idx = (y + 1 + dy) * dw + (x + 1 + dx);
+          const nv = (dx === 0 && dy === 0) ? v : Math.min(255, v + 30);
+          if (nv < d[idx]) d[idx] = nv;
+        }
+      }
+    }
+    const res = padGrayImage(d, dw, dh);
+    res.slanted = Math.abs(k) >= 0.05;
+    return res;
   }
 
   function sampleInk(ink) {
@@ -442,7 +487,7 @@
       : corners.length === 5 ? 'Pentagon' : corners.length === 6 ? 'Hexagon' : null;
     if (polygon) {
       if (['Diamond', 'Pentagon', 'Hexagon'].includes(polygon) && !compactShape) return null;
-      if (polygon === 'Rectangle' && profile.colMultiFrac < 0.50 && profile.rowMultiFrac < 0.50) return null;
+      if (polygon === 'Rectangle' && (profile.maxColRuns >= 3 || profile.colMultiFrac < 0.55 || profile.rowMultiFrac < 0.55)) return null;
       if (fitsPolygon(points, corners, diagonal * (corners.length >= 5 ? .052 : .07))) {
         return { name: polygon, corners: vertices };
       }
@@ -532,14 +577,14 @@
     // so short cursive words ("hi", "in", "no", "cat") route straight to TrOCR.
     if (lettersOnly || (profile.xClusters === 1 && ink.width <= ink.height * 1.15)) {
       const letter = readLetter(ink);
-      if (letter && (lettersOnly || (letter.probability >= .5 && (profile.maxColRuns <= 2 || letter.probability >= .85)))) {
+      if (letter && (lettersOnly || (letter.probability >= .5 && profile.maxColRuns <= 2 && (profile.maxColRuns <= 1 || letter.probability >= .96)))) {
         return { word: letter.text };
       }
     }
     return null;
   }
 
-  const recognition = { extractInk, detectShape, fitShape, handwritingImage, readLetter, classifyInk };
+  const recognition = { extractInk, detectShape, fitShape, handwritingImage, handwritingDeskewImage, readLetter, classifyInk };
   if (typeof module === 'object' && module.exports) module.exports = recognition;
   else window.InkRecognition = recognition;
 }());

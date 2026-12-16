@@ -147,7 +147,7 @@ const btnDismissGuide = document.getElementById('btnDismissGuide');
 let autoFix = true;
 let inkGroup = null;
 let recognitionTimer;
-let pendingRead = null;
+const handwritingQueue = [];
 let handwritingWorker = null;
 let handwritingJob = null;
 let nextHandwritingId = 0;
@@ -801,12 +801,12 @@ fixButton.addEventListener('click', () => {
 
 function beginInk() {
   clearTimeout(recognitionTimer);
-  pendingRead = null;
-  if (handwritingJob) handwritingJob.obsolete = true;
 }
 
 function resetRecognition() {
-  beginInk();
+  clearTimeout(recognitionTimer);
+  handwritingQueue.length = 0;
+  if (handwritingJob && handwritingJob.request) handwritingJob.obsolete = true;
   inkGroup = null;
 }
 
@@ -822,8 +822,8 @@ function queueStroke(points) {
   }
   const prev = inkGroup;
   const strokeHeight = Math.max(bottom - top, prev ? (prev.bottom - prev.top) : 0);
-  const gapX = prev?.incomplete ? 0 : Math.max(84, Math.round(strokeHeight * 0.85));
-  const gapY = prev?.incomplete ? 0 : Math.max(38, Math.round(strokeHeight * 0.45));
+  const gapX = prev?.incomplete ? 0 : Math.max(92, Math.round(strokeHeight * 0.90));
+  const gapY = prev?.incomplete ? 0 : Math.max(44, Math.round(strokeHeight * 0.50));
   let before = STATE.undoStack.at(-1);
   if (prev && prev.color === STATE.color && prev.size === STATE.size &&
       left <= prev.right + gapX && right >= prev.left - gapX &&
@@ -835,12 +835,12 @@ function queueStroke(points) {
     before = prev.before;
   }
   inkGroup = { left, top, right, bottom, before, color: STATE.color, size: STATE.size };
-  recognitionTimer = setTimeout(correctInk, 1750);
+  recognitionTimer = setTimeout(correctInk, 1850);
 }
 
 function correctInk() {
-  if (STATE.strokeInProgress || isMouseDown) {
-    recognitionTimer = setTimeout(correctInk, 250);
+  if (STATE.strokeInProgress || isMouseDown || STATE.currentGesture === 'DRAW') {
+    recognitionTimer = setTimeout(correctInk, 280);
     return;
   }
   const group = inkGroup;
@@ -873,7 +873,7 @@ function correctInk() {
   if (result) return replaceInk(box, result.shape, result.word);
   if (location.protocol === 'file:') return;
   const request = { ink, box };
-  if (handwritingJob) pendingRead = request;
+  if (handwritingJob) handwritingQueue.push(request);
   else startHandwriting(request);
 }
 
@@ -983,11 +983,7 @@ function handleHandwritingResult({ id, status, text, failed, ready, stage }) {
   if (ready) {
     setAiStatus('AI Ready');
     if (handwritingJob && handwritingJob.id === id) handwritingJob = null;
-    if (pendingRead) {
-      const next = pendingRead;
-      pendingRead = null;
-      startHandwriting(next);
-    }
+    if (handwritingQueue.length > 0) startHandwriting(handwritingQueue.shift());
     return;
   }
   const job = handwritingJob;
@@ -1011,16 +1007,12 @@ function handleHandwritingResult({ id, status, text, failed, ready, stage }) {
   if (!job.obsolete && !failed && text && /[a-z0-9]/i.test(text) && text.length <= 48) {
     replaceInk(job.request.box, null, text);
   }
-  if (pendingRead) {
-    const next = pendingRead;
-    pendingRead = null;
-    startHandwriting(next);
-  }
+  if (handwritingQueue.length > 0) startHandwriting(handwritingQueue.shift());
 }
 
 function ensureHandwritingWorker() {
   if (handwritingWorker) return handwritingWorker;
-  const worker = new Worker('handwriting-worker.js?v=3', { type: 'module' });
+  const worker = new Worker('handwriting-worker.js?v=4', { type: 'module' });
   handwritingWorker = worker;
   worker.addEventListener('message', ({ data }) => handleHandwritingResult(data));
   const onFailure = () => {
@@ -1054,7 +1046,10 @@ function startHandwriting(request, backup = false) {
   try {
     const worker = ensureHandwritingWorker();
     const image = InkRecognition.handwritingImage(request.ink);
-    worker.postMessage({ id, image, backup }, [image.data.buffer]);
+    const deskewImage = InkRecognition.handwritingDeskewImage(request.ink);
+    const transfers = [image.data.buffer];
+    if (deskewImage) transfers.push(deskewImage.data.buffer);
+    worker.postMessage({ id, image, deskewImage, backup }, transfers);
   } catch {
     handleHandwritingResult({ id, failed: true, stage: 'worker' });
   }

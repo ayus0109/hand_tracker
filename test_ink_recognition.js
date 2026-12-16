@@ -160,4 +160,35 @@ test('does not hijack wide cursive ribbons or narrow multi-stroke words as shape
     [[108, 56], [108, 58]],
   ], 3);
   assert.equal(classifyInk(extractInk(shortWord), false), null);
+
+  // Deskew image view produces valid non-empty padded grayscale buffer for TrOCR
+  const { handwritingDeskewImage } = require('./web/ink-recognition.js');
+  const deskewed = handwritingDeskewImage(ink);
+  assert.ok(deskewed.width >= ink.width);
+  assert.ok(deskewed.height >= ink.height);
+  assert.equal(deskewed.data[0], 255);
+  assert.ok(deskewed.data.some(v => v < 64));
+});
+
+test('cursive lexicon post-corrector fixes common OCR typos while preserving proper nouns', () => {
+  const vm = require('node:vm');
+  const fs = require('node:fs');
+  const workerSrc = fs.readFileSync('./web/handwriting-worker.js', 'utf8')
+    .replace("import './handwriting-lexicon.js';", '')
+    .replace('self.addEventListener(', 'if (false) self.addEventListener(');
+  require('./web/handwriting-lexicon.js');
+  const sandbox = {
+    globalThis: { handwritingLexicon: globalThis.handwritingLexicon },
+    self: { location: { href: 'http://localhost/' } },
+    URL, Math, Map, Set, RegExp, console,
+  };
+  vm.runInNewContext(workerSrc + '\n__post = postProcessText;', sandbox);
+  const fix = s => sandbox.__post(s).text;
+  assert.equal(fix('nume'), 'name');
+  assert.equal(fix('gord.'), 'good');
+  assert.equal(fix('ni'), 'hi');
+  assert.equal(fix('helo'), 'hello');
+  assert.equal(fix('wrold'), 'world');
+  assert.equal(fix('Ayush'), 'Ayush');
+  assert.equal(fix('whiteboard.'), 'whiteboard');
 });
